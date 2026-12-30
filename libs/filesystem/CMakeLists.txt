@@ -231,23 +231,24 @@ if(BOOST_FILESYSTEM_USE_UTF8_CODECVT_FACET)
     target_compile_definitions(boost_filesystem PRIVATE BOOST_FILESYSTEM_USE_UTF8_CODECVT_FACET)
 endif()
 
-target_link_libraries(boost_filesystem
-    PUBLIC
-        Boost::assert
-        Boost::config
-        Boost::container_hash
-        Boost::detail
-        Boost::io
-        Boost::iterator
-        Boost::smart_ptr
-        Boost::system
-        Boost::type_traits
-
-    PRIVATE
-        Boost::core
-        Boost::predef
-        Boost::scope
-)
+#target_link_libraries(boost_filesystem
+#    PUBLIC
+#        Boost::assert
+#        Boost::config
+#        Boost::container_hash
+#        Boost::detail
+#        Boost::io
+#        Boost::iterator
+#        Boost::smart_ptr
+#        Boost::system
+#        Boost::type_traits
+#
+#    PRIVATE
+#        Boost::core
+#        Boost::predef
+#        Boost::scope
+#)
+target_link_libraries(boost_filesystem PUBLIC boost)
 
 if(NOT BOOST_FILESYSTEM_HAS_CXX20_ATOMIC_REF)
     target_compile_definitions(boost_filesystem PRIVATE BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF)
@@ -270,8 +271,8 @@ if(WIN32)
         endif()
     endif()
 
-    target_link_libraries(boost_filesystem
-        PRIVATE
-            Boost::winapi
-    )
+    #target_link_libraries(boost_filesystem
+    #    PRIVATE
+    #        Boost::winapi
+    #)
 endif()

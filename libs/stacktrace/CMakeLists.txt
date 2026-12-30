@@ -34,15 +34,11 @@ function(stacktrace_add_library suffix opt public_libs libs defs add_module impo
 
   add_library(Boost::stacktrace_${suffix} ALIAS boost_stacktrace_${suffix})
 
-  target_include_directories(boost_stacktrace_${suffix} PUBLIC include)
+  target_compile_features(boost_stacktrace_${suffix} PUBLIC cxx_std_17)
 
   target_link_libraries(boost_stacktrace_${suffix}
     PUBLIC
-      Boost::config
-      Boost::container_hash
-      Boost::core
-      Boost::predef
-      Boost::winapi
+      boost
       ${public_libs}
     PRIVATE
       ${libs}
@@ -180,7 +176,6 @@ else()
 endif()
 unset(__import_std)
 
-target_include_directories(boost_stacktrace ${__scope} "${CMAKE_CURRENT_LIST_DIR}/include")
 add_library(Boost::stacktrace ALIAS boost_stacktrace)
 
 if(BOOST_STACKTRACE_ENABLE_WINDBG)
@@ -208,7 +203,7 @@ if(_enable_non_noop_backend)
 endif()
 unset(_enable_non_noop_backend)
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/CMakeLists.txt")
   add_subdirectory(test)
 endif()
 unset(__default_stacktrace_backend)

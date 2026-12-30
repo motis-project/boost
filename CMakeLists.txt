@@ -109,6 +109,7 @@ foreach(lib ${manual-libs})
 endforeach()
 
 target_link_libraries(boost-iostreams zlibstatic)
+target_link_libraries(boost-json boost-charconv)
 target_compile_features(boost-url PUBLIC cxx_constexpr)
 target_compile_features(boost-json PUBLIC cxx_constexpr)
 
