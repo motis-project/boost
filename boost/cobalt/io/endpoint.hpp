@@ -8,6 +8,7 @@
 #ifndef BOOST_COBALT_IO_ENDPOINT_HPP
 #define BOOST_COBALT_IO_ENDPOINT_HPP
 
+#include <boost/cobalt/io/detail/config.hpp>
 #include <boost/cobalt/config.hpp>
 #include <boost/cobalt/detail/exception.hpp>
 
@@ -50,9 +51,9 @@ struct stream_socket;
 
 struct protocol_type
 {
-  using family_t   = decltype(BOOST_ASIO_OS_DEF(AF_INET));
-  using type_t     = decltype(BOOST_ASIO_OS_DEF(SOCK_STREAM));
-  using protocol_t = decltype(BOOST_ASIO_OS_DEF(IPPROTO_TCP));
+  using family_t   = int;
+  using type_t     = int;
+  using protocol_t = int;
 
   constexpr family_t     family() const noexcept {return family_;};
   constexpr type_t         type() const noexcept {return type_;};
@@ -90,9 +91,9 @@ struct protocol_type
   protocol_t protocol_ = static_cast<protocol_t>(0);
 };
 
-template<auto Family   = static_cast<protocol_type::family_t>(0),
-         auto Type     = static_cast<protocol_type::type_t>(0),
-         auto Protocol = static_cast<protocol_type::protocol_t>(0)>
+template<protocol_type::family_t Family     = static_cast<protocol_type::family_t>(0),
+         protocol_type::type_t Type         = static_cast<protocol_type::type_t>(0),
+         protocol_type::protocol_t Protocol = static_cast<protocol_type::protocol_t>(0)>
 struct static_protocol
 {
   using family_t   = protocol_type::family_t  ;
@@ -115,7 +116,7 @@ constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_INET),   BOOST_ASIO_OS_DEF(SOCK_S
 constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_INET6),  BOOST_ASIO_OS_DEF(SOCK_STREAM), BOOST_ASIO_OS_DEF(IPPROTO_TCP)>  tcp_v6{};
 constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_UNSPEC), BOOST_ASIO_OS_DEF(SOCK_DGRAM),  BOOST_ASIO_OS_DEF(IPPROTO_UDP)>  udp   {};
 constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_INET),   BOOST_ASIO_OS_DEF(SOCK_DGRAM),  BOOST_ASIO_OS_DEF(IPPROTO_UDP)>  udp_v4{};
-constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_INET6),  BOOST_ASIO_OS_DEF(SOCK_DGRAM),  BOOST_ASIO_OS_DEF(IPPROTO_ICMP)> udp_v6{};
+constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_INET6),  BOOST_ASIO_OS_DEF(SOCK_DGRAM),  BOOST_ASIO_OS_DEF(IPPROTO_UDP)>  udp_v6{};
 constexpr static_protocol<BOOST_ASIO_OS_DEF(AF_UNSPEC), BOOST_ASIO_OS_DEF(SOCK_DGRAM),  BOOST_ASIO_OS_DEF(IPPROTO_ICMP)> icmp  {};
 constexpr static_protocol<AF_UNIX,                      BOOST_ASIO_OS_DEF(SOCK_STREAM)>    local_stream   {};
 constexpr static_protocol<AF_UNIX,                      BOOST_ASIO_OS_DEF(SOCK_DGRAM)>     local_datagram {};

@@ -3,7 +3,7 @@
 # Distributed under the Boost Software License, Version 1.0.
 # https://www.boost.org/LICENSE_1_0.txt
 
-cmake_minimum_required(VERSION 3.5...3.16)
+cmake_minimum_required(VERSION 3.8...3.16)
 
 project(boost_random VERSION "${BOOST_SUPERPROJECT_VERSION}" LANGUAGES CXX)
 
@@ -31,7 +31,6 @@ target_link_libraries(boost_random
     Boost::dynamic_bitset
     Boost::integer
     Boost::io
-    Boost::static_assert
     Boost::system
     Boost::throw_exception
     Boost::type_traits

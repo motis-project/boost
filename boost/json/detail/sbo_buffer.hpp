@@ -11,6 +11,7 @@
 #ifndef BOOST_JSON_DETAIL_SBO_BUFFER_HPP
 #define BOOST_JSON_DETAIL_SBO_BUFFER_HPP
 
+#include <boost/core/detail/static_assert.hpp>
 #include <boost/json/detail/config.hpp>
 #include <boost/json/detail/except.hpp>
 #include <string>
@@ -28,7 +29,7 @@ class sbo_buffer
         std::size_t size;
         char* ptr;
     };
-    BOOST_STATIC_ASSERT( N >= sizeof(size_ptr_pair) );
+    BOOST_CORE_STATIC_ASSERT( N >= sizeof(size_ptr_pair) );
 
     union {
         std::array<char, N> buffer_;
@@ -140,9 +141,6 @@ public:
     void
     grow( std::size_t size )
     {
-        if( !size )
-            return;
-
         if( max_size() - size_ < size )
         {
             BOOST_STATIC_CONSTEXPR source_location loc = BOOST_CURRENT_LOCATION;
@@ -151,6 +149,8 @@ public:
 
         std::size_t const old_capacity = this->capacity();
         std::size_t new_capacity = size_ + size;
+        if( new_capacity <= old_capacity )
+            return;
 
         // growth factor 2
         if( old_capacity <= max_size() - old_capacity ) // check for overflow

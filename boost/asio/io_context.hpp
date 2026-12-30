@@ -2,7 +2,7 @@
 // io_context.hpp
 // ~~~~~~~~~~~~~~
 //
-// Copyright (c) 2003-2025 Christopher M. Kohlhoff (chris at kohlhoff dot com)
+// Copyright (c) 2003-2026 Christopher M. Kohlhoff (chris at kohlhoff dot com)
 //
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
@@ -28,7 +28,7 @@
 #include <boost/asio/execution.hpp>
 #include <boost/asio/execution_context.hpp>
 
-#if defined(BOOST_ASIO_WINDOWS) || defined(__CYGWIN__)
+#if defined(BOOST_ASIO_WINDOWS) || defined(BOOST_ASIO_CYGWIN_W32_SOCKETS)
 # include <boost/asio/detail/winsock_init.hpp>
 #elif defined(__sun) || defined(__QNX__) || defined(__hpux) || defined(_AIX) \
   || defined(__osf__)
@@ -45,8 +45,11 @@
 
 namespace boost {
 namespace asio {
+BOOST_ASIO_INLINE_NAMESPACE_BEGIN
 
 namespace detail {
+  class executor_function;
+
 #if defined(BOOST_ASIO_HAS_IOCP)
   typedef win_iocp_io_context io_context_impl;
   class win_iocp_overlapped_ptr;
@@ -200,7 +203,7 @@ private:
 
 public:
   template <typename Allocator, uintptr_t Bits>
-  class basic_executor_type;
+  class BOOST_ASIO_EMPTY_BASES basic_executor_type;
 
   template <typename Allocator, uintptr_t Bits>
   friend class basic_executor_type;
@@ -499,6 +502,7 @@ public:
    *     boost::bind(f, a1, ... an)); @endcode
    */
   template <typename Handler>
+  BOOST_ASIO_DEPRECATED_MSG("Use boost::asio::bind_executor()")
 #if defined(GENERATING_DOCUMENTATION)
   unspecified
 #else
@@ -511,12 +515,17 @@ private:
   io_context(const io_context&) = delete;
   io_context& operator=(const io_context&) = delete;
 
+  // Helper function to invoke a function immediately, on the calling thread.
+  template <typename Function>
+  BOOST_ASIO_NEVER_INLINE static void execute_immediately(
+      io_context* ctx, Function&& f);
+
   // Backwards compatible overload for use with services derived from
   // io_context::service.
   template <typename Service>
   friend Service& use_service(io_context& ioc);
 
-#if defined(BOOST_ASIO_WINDOWS) || defined(__CYGWIN__)
+#if defined(BOOST_ASIO_WINDOWS) || defined(BOOST_ASIO_CYGWIN_W32_SOCKETS)
   detail::winsock_init<> init_;
 #elif defined(__sun) || defined(__QNX__) || defined(__hpux) || defined(_AIX) \
   || defined(__osf__)
@@ -529,13 +538,13 @@ private:
 
 /// Executor implementation type used to submit functions to an io_context.
 template <typename Allocator, uintptr_t Bits>
-class io_context::basic_executor_type :
-  detail::io_context_bits, Allocator
+class BOOST_ASIO_EMPTY_BASES io_context::basic_executor_type :
+  detail::io_context_bits, detail::allocator_base<Allocator>
 {
 public:
   /// Copy constructor.
   basic_executor_type(const basic_executor_type& other) noexcept
-    : Allocator(static_cast<const Allocator&>(other)),
+    : detail::allocator_base<Allocator>(other.allocator_ref()),
       target_(other.target_)
   {
     if (Bits & outstanding_work_tracked)
@@ -545,7 +554,8 @@ public:
 
   /// Move constructor.
   basic_executor_type(basic_executor_type&& other) noexcept
-    : Allocator(static_cast<Allocator&&>(other)),
+    : detail::allocator_base<Allocator>(
+        static_cast<Allocator&&>(other.allocator_ref())),
       target_(other.target_)
   {
     if (Bits & outstanding_work_tracked)
@@ -568,8 +578,8 @@ public:
 
 #if !defined(GENERATING_DOCUMENTATION)
 private:
-  friend struct boost_asio_require_fn::impl;
-  friend struct boost_asio_prefer_fn::impl;
+  friend struct BOOST_ASIO_VERSIONED_NAME(require_fn)::impl;
+  friend struct BOOST_ASIO_VERSIONED_NAME(prefer_fn)::impl;
 #endif // !defined(GENERATING_DOCUMENTATION)
 
   /// Obtain an executor with the @c blocking.possibly property.
@@ -585,7 +595,7 @@ private:
   constexpr basic_executor_type require(execution::blocking_t::possibly_t) const
   {
     return basic_executor_type(context_ptr(),
-        *this, bits() & ~blocking_never);
+        this->allocator_ref(), bits() & ~blocking_never);
   }
 
   /// Obtain an executor with the @c blocking.never property.
@@ -601,7 +611,7 @@ private:
   constexpr basic_executor_type require(execution::blocking_t::never_t) const
   {
     return basic_executor_type(context_ptr(),
-        *this, bits() | blocking_never);
+        this->allocator_ref(), bits() | blocking_never);
   }
 
   /// Obtain an executor with the @c relationship.fork property.
@@ -617,7 +627,7 @@ private:
   constexpr basic_executor_type require(execution::relationship_t::fork_t) const
   {
     return basic_executor_type(context_ptr(),
-        *this, bits() & ~relationship_continuation);
+        this->allocator_ref(), bits() & ~relationship_continuation);
   }
 
   /// Obtain an executor with the @c relationship.continuation property.
@@ -634,7 +644,7 @@ private:
       execution::relationship_t::continuation_t) const
   {
     return basic_executor_type(context_ptr(),
-        *this, bits() | relationship_continuation);
+        this->allocator_ref(), bits() | relationship_continuation);
   }
 
   /// Obtain an executor with the @c outstanding_work.tracked property.
@@ -652,7 +662,7 @@ private:
   require(execution::outstanding_work_t::tracked_t) const
   {
     return basic_executor_type<Allocator, Bits | outstanding_work_tracked>(
-        context_ptr(), *this, bits());
+        context_ptr(), this->allocator_ref(), bits());
   }
 
   /// Obtain an executor with the @c outstanding_work.untracked property.
@@ -670,7 +680,7 @@ private:
   require(execution::outstanding_work_t::untracked_t) const
   {
     return basic_executor_type<Allocator, Bits & ~outstanding_work_tracked>(
-        context_ptr(), *this, bits());
+        context_ptr(), this->allocator_ref(), bits());
   }
 
   /// Obtain an executor with the specified @c allocator property.
@@ -710,8 +720,9 @@ private:
 
 #if !defined(GENERATING_DOCUMENTATION)
 private:
-  friend struct boost_asio_query_fn::impl;
+  friend struct BOOST_ASIO_VERSIONED_NAME(query_fn)::impl;
   friend struct boost::asio::execution::detail::mapping_t<0>;
+  friend struct boost::asio::execution::detail::inline_exception_handling_t<0>;
   friend struct boost::asio::execution::detail::outstanding_work_t<0>;
 #endif // !defined(GENERATING_DOCUMENTATION)
 
@@ -729,6 +740,24 @@ private:
   static constexpr execution::mapping_t query(execution::mapping_t) noexcept
   {
     return execution::mapping.thread;
+  }
+
+  /// Query the current value of the @c inline_exception_handling property.
+  /**
+   * Do not call this function directly. It is intended for use with the
+   * boost::asio::query customisation point.
+   *
+   * For example:
+   * @code auto ex = my_io_context.get_executor();
+   * if (boost::asio::query(ex,
+   *       boost::asio::execution::inline_exception_handling)
+   *     == boost::asio::execution::inline_exception_handling.capture)
+   *   ... @endcode
+   */
+  static constexpr execution::inline_exception_handling_t query(
+      execution::inline_exception_handling_t) noexcept
+  {
+    return execution::inline_exception_handling.capture;
   }
 
   /// Query the current value of the @c context property.
@@ -816,7 +845,7 @@ private:
   constexpr Allocator query(
       execution::allocator_t<OtherAllocator>) const noexcept
   {
-    return static_cast<const Allocator&>(*this);
+    return this->allocator_ref();
   }
 
   /// Query the current value of the @c allocator property.
@@ -831,7 +860,7 @@ private:
    */
   constexpr Allocator query(execution::allocator_t<void>) const noexcept
   {
-    return static_cast<const Allocator&>(*this);
+    return this->allocator_ref();
   }
 
 public:
@@ -850,7 +879,7 @@ public:
       const basic_executor_type& b) noexcept
   {
     return a.target_ == b.target_
-      && static_cast<const Allocator&>(a) == static_cast<const Allocator&>(b);
+      && a.allocator_ref() == b.allocator_ref();
   }
 
   /// Compare two executors for inequality.
@@ -861,12 +890,15 @@ public:
       const basic_executor_type& b) noexcept
   {
     return a.target_ != b.target_
-      || static_cast<const Allocator&>(a) != static_cast<const Allocator&>(b);
+      || a.allocator_ref() != b.allocator_ref();
   }
 
   /// Execution function.
   template <typename Function>
-  void execute(Function&& f) const;
+  void execute(Function&& f) const
+  {
+    this->do_execute(static_cast<Function&&>(f));
+  }
 
 #if !defined(BOOST_ASIO_NO_TS_EXECUTORS)
 public:
@@ -949,7 +981,7 @@ private:
 
   // Constructor used by io_context::get_executor().
   explicit basic_executor_type(io_context& i) noexcept
-    : Allocator(),
+    : detail::allocator_base<Allocator>(),
       target_(reinterpret_cast<uintptr_t>(&i))
   {
     if (Bits & outstanding_work_tracked)
@@ -959,13 +991,20 @@ private:
   // Constructor used by require().
   basic_executor_type(io_context* i,
       const Allocator& a, uintptr_t bits) noexcept
-    : Allocator(a),
+    : detail::allocator_base<Allocator>(a),
       target_(reinterpret_cast<uintptr_t>(i) | bits)
   {
     if (Bits & outstanding_work_tracked)
       if (context_ptr())
         context_ptr()->impl_.work_started();
   }
+
+  /// Execution helper implementation.
+  template <typename Function>
+  void do_execute(Function&& f) const;
+
+  /// Execution helper implementation, when passed a type-erased function.
+  void do_execute(detail::executor_function&& f) const;
 
   io_context* context_ptr() const noexcept
   {
@@ -1216,6 +1255,29 @@ struct query_static_constexpr_member<
   }
 };
 
+template <typename Allocator, uintptr_t Bits, typename Property>
+struct query_static_constexpr_member<
+    boost::asio::io_context::basic_executor_type<Allocator, Bits>,
+    Property,
+    typename boost::asio::enable_if<
+      boost::asio::is_convertible<
+        Property,
+        boost::asio::execution::inline_exception_handling_t
+      >::value
+    >::type
+  >
+{
+  static constexpr bool is_valid = true;
+  static constexpr bool is_noexcept = true;
+  typedef boost::asio::execution::inline_exception_handling_t::capture_t
+    result_type;
+
+  static constexpr result_type value() noexcept
+  {
+    return result_type();
+  }
+};
+
 #endif // !defined(BOOST_ASIO_HAS_DEDUCED_QUERY_STATIC_CONSTEXPR_MEMBER_TRAIT)
 
 #if !defined(BOOST_ASIO_HAS_DEDUCED_QUERY_MEMBER_TRAIT)
@@ -1302,6 +1364,7 @@ struct is_executor<io_context> : false_type
 
 #endif // !defined(GENERATING_DOCUMENTATION)
 
+BOOST_ASIO_INLINE_NAMESPACE_END
 } // namespace asio
 } // namespace boost
 

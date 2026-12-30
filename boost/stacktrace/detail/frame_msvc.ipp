@@ -1,4 +1,4 @@
-// Copyright Antony Polukhin, 2016-2025.
+// Copyright Antony Polukhin, 2016-2026.
 //
 // Distributed under the Boost Software License, Version 1.0. (See
 // accompanying file LICENSE_1_0.txt or copy at
@@ -12,16 +12,9 @@
 #   pragma once
 #endif
 
-#include <boost/stacktrace/frame.hpp>
-
+#if !defined(BOOST_STACKTRACE_INTERFACE_UNIT)
 #include <boost/core/demangle.hpp>
 #include <boost/core/noncopyable.hpp>
-#include <boost/stacktrace/detail/to_dec_array.hpp>
-#include <boost/stacktrace/detail/to_hex_array.hpp>
-
-#ifndef BOOST_STACKTRACE_DISABLE_OFFSET_ADDR_BASE
-#include <boost/stacktrace/detail/addr_base_msvc.hpp>
-#endif
 
 #ifdef WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -36,6 +29,16 @@
 #include "dbgeng.h"
 
 #include <mutex>
+#endif // !defined(BOOST_STACKTRACE_INTERFACE_UNIT)
+
+#include <boost/stacktrace/frame.hpp>
+
+#include <boost/stacktrace/detail/to_dec_array.hpp>
+#include <boost/stacktrace/detail/to_hex_array.hpp>
+
+#ifndef BOOST_STACKTRACE_DISABLE_OFFSET_ADDR_BASE
+#include <boost/stacktrace/detail/addr_base_msvc.hpp>
+#endif
 
 #if defined(__clang__) || defined(BOOST_MSVC)
 #   pragma comment(lib, "ole32.lib")
@@ -259,7 +262,7 @@ public:
                     nullptr,
                     &base
                 ));
-                
+
                 if (res) {
                     name[0] = '\0';
                     size = 0;
@@ -300,7 +303,7 @@ public:
                 }
                 else if (res && size > 1) {
                     module_name->assign(name, size - 1);
-                }                
+                }
             }
         }
 
@@ -399,8 +402,8 @@ public:
             res += to_hex_array(addr).data();
 #else
             // Get own base address
-            const uintptr_t base_addr = get_own_proc_addr_base(addr);
-            res += to_hex_array(reinterpret_cast<uintptr_t>(addr) - base_addr).data();
+            const std::uintptr_t base_addr = get_own_proc_addr_base(addr);
+            res += to_hex_array(reinterpret_cast<std::uintptr_t>(addr) - base_addr).data();
 #endif
         }
 

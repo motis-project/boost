@@ -21,6 +21,8 @@
 
 #include <boost/range/value_type.hpp>
 
+#include <boost/config.hpp>
+
 #include <boost/geometry/core/ring_type.hpp>
 #include <boost/geometry/core/static_assert.hpp>
 #include <boost/geometry/core/tag.hpp>
@@ -55,7 +57,7 @@ enum closure_selector
     closed = 1,
     /// (Not yet implemented): algorithms first figure out if ring must be
     /// closed on the fly
-    closure_undertermined = -1
+    closure_undetermined = -1
 };
 
 namespace traits

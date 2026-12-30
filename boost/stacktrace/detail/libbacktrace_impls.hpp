@@ -1,4 +1,4 @@
-// Copyright Antony Polukhin, 2016-2025.
+// Copyright Antony Polukhin, 2016-2026.
 //
 // Distributed under the Boost Software License, Version 1.0. (See
 // accompanying file LICENSE_1_0.txt or copy at
@@ -12,9 +12,7 @@
 #   pragma once
 #endif
 
-#include <boost/stacktrace/detail/to_hex_array.hpp>
-#include <boost/stacktrace/detail/to_dec_array.hpp>
-#include <boost/stacktrace/detail/location_from_symbol.hpp>
+#if !defined(BOOST_STACKTRACE_INTERFACE_UNIT)
 #include <boost/core/demangle.hpp>
 
 #ifdef BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE
@@ -22,6 +20,11 @@
 #else
 #   include <backtrace.h>
 #endif
+#endif // !defined(BOOST_STACKTRACE_INTERFACE_UNIT)
+
+#include <boost/stacktrace/detail/to_hex_array.hpp>
+#include <boost/stacktrace/detail/to_dec_array.hpp>
+#include <boost/stacktrace/detail/location_from_symbol.hpp>
 
 namespace boost { namespace stacktrace { namespace detail {
 
@@ -32,7 +35,7 @@ struct pc_data {
     std::size_t line;
 };
 
-inline void libbacktrace_syminfo_callback(void *data, uintptr_t /*pc*/, const char *symname, uintptr_t /*symval*/, uintptr_t /*symsize*/) {
+inline void libbacktrace_syminfo_callback(void *data, std::uintptr_t /*pc*/, const char *symname, std::uintptr_t /*symval*/, std::uintptr_t /*symsize*/) {
     pc_data& d = *static_cast<pc_data*>(data);
     if (d.function && symname) {
         *d.function = symname;
@@ -40,20 +43,23 @@ inline void libbacktrace_syminfo_callback(void *data, uintptr_t /*pc*/, const ch
 }
 
 // Old versions of libbacktrace have different signature for the callback
-inline void libbacktrace_syminfo_callback(void *data, uintptr_t pc, const char *symname, uintptr_t symval) {
+inline void libbacktrace_syminfo_callback(void *data, std::uintptr_t pc, const char *symname, std::uintptr_t symval) {
     boost::stacktrace::detail::libbacktrace_syminfo_callback(data, pc, symname, symval, 0);
 }
 
-inline int libbacktrace_full_callback(void *data, uintptr_t /*pc*/, const char *filename, int lineno, const char *function) {
+inline int libbacktrace_full_callback(void *data, std::uintptr_t /*pc*/, const char *filename, int lineno, const char *function) {
     pc_data& d = *static_cast<pc_data*>(data);
+    int return_value = 0;
     if (d.filename && filename) {
         *d.filename = filename;
+        return_value = 1;
     }
     if (d.function && function) {
         *d.function = function;
+        return_value = 1;
     }
     d.line = static_cast<std::size_t>(lineno);
-    return 0;
+    return return_value;
 }
 
 inline void libbacktrace_error_callback(void* /*data*/, const char* /*msg*/, int /*errnum*/) noexcept {
@@ -83,7 +89,7 @@ BOOST_SYMBOL_VISIBLE inline ::backtrace_state* construct_state(const program_loc
     //
     // Unfortunately, that solution segfaults when `construct_state()` function is in .so file
     // and multiple threads concurrently work with state. I failed to localize the root cause:
-    // https://gcc.gnu.org/bugzilla//show_bug.cgi?id=87653
+    // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=87653
 
 #define BOOST_STACKTRACE_DETAIL_IS_MT 1
 
@@ -126,15 +132,15 @@ struct to_string_using_backtrace {
         if (state) {
             ::backtrace_pcinfo(
                 state,
-                reinterpret_cast<uintptr_t>(addr),
+                reinterpret_cast<std::uintptr_t>(addr),
                 boost::stacktrace::detail::libbacktrace_full_callback,
                 boost::stacktrace::detail::libbacktrace_error_callback,
                 &data
-            ) 
+            )
             ||
             ::backtrace_syminfo(
                 state,
-                reinterpret_cast<uintptr_t>(addr),
+                reinterpret_cast<std::uintptr_t>(addr),
                 boost::stacktrace::detail::libbacktrace_syminfo_callback,
                 boost::stacktrace::detail::libbacktrace_error_callback,
                 &data
@@ -173,7 +179,7 @@ inline std::string name_impl(const void* addr) {
     if (state) {
         ::backtrace_pcinfo(
             state,
-            reinterpret_cast<uintptr_t>(addr),
+            reinterpret_cast<std::uintptr_t>(addr),
             boost::stacktrace::detail::libbacktrace_full_callback,
             boost::stacktrace::detail::libbacktrace_error_callback,
             &data
@@ -181,7 +187,7 @@ inline std::string name_impl(const void* addr) {
         ||
         ::backtrace_syminfo(
             state,
-            reinterpret_cast<uintptr_t>(addr),
+            reinterpret_cast<std::uintptr_t>(addr),
             boost::stacktrace::detail::libbacktrace_syminfo_callback,
             boost::stacktrace::detail::libbacktrace_error_callback,
             &data
@@ -210,7 +216,7 @@ std::string frame::source_file() const {
     if (state) {
         ::backtrace_pcinfo(
             state,
-            reinterpret_cast<uintptr_t>(addr_),
+            reinterpret_cast<std::uintptr_t>(addr_),
             boost::stacktrace::detail::libbacktrace_full_callback,
             boost::stacktrace::detail::libbacktrace_error_callback,
             &data
@@ -232,7 +238,7 @@ std::size_t frame::source_line() const {
     if (state) {
         ::backtrace_pcinfo(
             state,
-            reinterpret_cast<uintptr_t>(addr_),
+            reinterpret_cast<std::uintptr_t>(addr_),
             boost::stacktrace::detail::libbacktrace_full_callback,
             boost::stacktrace::detail::libbacktrace_error_callback,
             &data

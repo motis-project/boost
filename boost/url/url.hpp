@@ -60,7 +60,7 @@ namespace urls {
         @ref parse_uri_reference,
         @ref resolve.
 */
-class BOOST_URL_DECL url
+class BOOST_SYMBOL_VISIBLE url
     : public url_base
 {
     friend std::hash<url>;
@@ -450,6 +450,10 @@ public:
     url& set_host_ipv4(ipv4_address const& addr) { url_base::set_host_ipv4(addr); return *this; }
     /// @copydoc url_base::set_host_ipv6
     url& set_host_ipv6(ipv6_address const& addr) { url_base::set_host_ipv6(addr); return *this; }
+    /// @copydoc url_base::set_zone_id
+    url& set_zone_id(core::string_view s) { url_base::set_zone_id(s); return *this; }
+    /// @copydoc url_base::set_encoded_zone_id
+    url& set_encoded_zone_id(pct_string_view const& s) { url_base::set_encoded_zone_id(s); return *this; }
     /// @copydoc url_base::set_host_ipvfuture
     url& set_host_ipvfuture(core::string_view s) { url_base::set_host_ipvfuture(s); return *this; }
     /// @copydoc url_base::set_host_name
@@ -547,5 +551,8 @@ private:
 };
 } // std
 #endif
+
+#include <boost/url/parse.hpp>
+#include <boost/url/impl/url.hpp>
 
 #endif

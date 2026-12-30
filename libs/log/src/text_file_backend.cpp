@@ -78,7 +78,7 @@ BOOST_LOG_ANONYMOUS_NAMESPACE {
     //! A possible Boost.Filesystem extension - renames or moves the file to the target storage
     inline void move_file(filesystem::path const& from, filesystem::path const& to)
     {
-#if defined(BOOST_WINDOWS_API)
+#if defined(BOOST_FILESYSTEM_WINDOWS_API)
         // On Windows MoveFile already does what we need
         filesystem::rename(from, to);
 #else
@@ -1016,17 +1016,16 @@ BOOST_LOG_ANONYMOUS_NAMESPACE {
                     filesystem::directory_entry const& dir_entry = *it;
                     file_info info;
                     info.m_Path = dir_entry.path();
-                    status = dir_entry.status(ec);
-                    if (status.type() == filesystem::regular_file)
+                    if (dir_entry.is_regular_file(ec))
                     {
-                        // Check that there are no duplicates in the resulting list
-                        if (std::find_if(m_Files.begin(), m_Files.end(), file_info::equivalent_file(info.m_Path)) == m_Files.end())
+                        // Check that the file name matches the pattern
+                        unsigned int file_number = 0u;
+                        bool file_number_parsed = false;
+                        if (method != file::scan_matching ||
+                            match_pattern(filename_string(info.m_Path), mask, file_number, file_number_parsed))
                         {
-                            // Check that the file name matches the pattern
-                            unsigned int file_number = 0u;
-                            bool file_number_parsed = false;
-                            if (method != file::scan_matching ||
-                                match_pattern(filename_string(info.m_Path), mask, file_number, file_number_parsed))
+                            // Check that there are no duplicates in the resulting list
+                            if (std::find_if(m_Files.begin(), m_Files.end(), file_info::equivalent_file(info.m_Path)) == m_Files.end())
                             {
                                 info.m_Size = filesystem::file_size(info.m_Path);
                                 total_size += info.m_Size;
@@ -1460,7 +1459,7 @@ BOOST_LOG_API void text_file_backend::consume(record_view const& rec, string_typ
     (
         m_pImpl->m_File.is_open() &&
         (
-            m_pImpl->m_CharactersWritten + formatted_message.size() >= m_pImpl->m_FileRotationSize ||
+            (m_pImpl->m_CharactersWritten > m_pImpl->m_FileRotationSize || (m_pImpl->m_FileRotationSize - m_pImpl->m_CharactersWritten) < formatted_message.size()) ||
             (!m_pImpl->m_TimeBasedRotation.empty() && m_pImpl->m_TimeBasedRotation())
         )
     )
@@ -1468,8 +1467,7 @@ BOOST_LOG_API void text_file_backend::consume(record_view const& rec, string_typ
         rotate_file();
     }
 
-    const unsigned int last_file_counter = m_pImpl->m_FileCounter - 1u;
-    while (!m_pImpl->m_File.is_open())
+    for (const unsigned int last_file_counter = m_pImpl->m_FileCounter - 1u; !m_pImpl->m_File.is_open();)
     {
         filesystem::path new_file_name;
         if (!use_prev_file_name)
@@ -1528,10 +1526,11 @@ BOOST_LOG_API void text_file_backend::consume(record_view const& rec, string_typ
         m_pImpl->m_IsFirstFile = false;
 
         // Check the file size before invoking the open handler, as it may write more data to the file.
-        // Only do this check if we haven't exhausted the file counter to avoid looping indefinitely.
+        // Only do this check if the file counter is present in the file name and we haven't exhausted it to avoid looping indefinitely.
         m_pImpl->m_CharactersWritten = static_cast< std::streamoff >(m_pImpl->m_File.tellp());
-        if (m_pImpl->m_CharactersWritten > 0 && m_pImpl->m_CharactersWritten + formatted_message.size() >= m_pImpl->m_FileRotationSize &&
-            m_pImpl->m_FileCounter != last_file_counter)
+        if (m_pImpl->m_CharactersWritten > 0 &&
+            (m_pImpl->m_CharactersWritten > m_pImpl->m_FileRotationSize || (m_pImpl->m_FileRotationSize - m_pImpl->m_CharactersWritten) < formatted_message.size()) &&
+            m_pImpl->m_FileNamePatternHasCounter && m_pImpl->m_FileCounter != last_file_counter)
         {
             // Avoid running the close handler, as we haven't run the open handler yet
             struct close_handler_backup_guard

@@ -12,7 +12,7 @@ list(APPEND CMAKE_MODULE_PATH ${boost_context_SOURCE_DIR}/cmake)
 
 ## Binary format
 
-if(WIN32)
+if(WIN32 OR CYGWIN)
   set(_default_binfmt pe)
 elseif(APPLE)
   set(_default_binfmt mach-o)
@@ -31,7 +31,7 @@ math(EXPR _bits "${CMAKE_SIZEOF_VOID_P}*8")
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^[Aa][Rr][Mm]" OR CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
   set(_default_abi aapcs)
-elseif(WIN32)
+elseif(WIN32 OR CYGWIN)
   set(_default_abi ms)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^mips")
   if(_bits EQUAL 32)
@@ -50,7 +50,7 @@ unset(_default_abi)
 
 ## Arch-and-model
 
-set(_all_archs arm arm64 loongarch64 mips32 mips64 power riscv64 s390x i386 x86_64 combined)
+set(_all_archs alpha arm arm64 e2k loongarch64 mips32 mips64 ppc32 ppc64 riscv64 s390x sparc64 i386 x86_64 combined)
 
 # Try at start to auto determine arch from CMake.
 if(CMAKE_SYSTEM_PROCESSOR IN_LIST _all_archs)
@@ -60,6 +60,8 @@ elseif(_bits EQUAL 32)
     set(_default_arch arm)
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^mips")
     set(_default_arch mips32)
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(powerpc|ppc32)")
+    set(_default_arch ppc32)
   else()
     set(_default_arch i386)
   endif()
@@ -67,14 +69,18 @@ else()
   if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" OR
     CMAKE_SYSTEM_PROCESSOR MATCHES "^[Aa][Rr][Mm]") # armv8
     set(_default_arch arm64)
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^[Ee]2[Kk]")
+    set(_default_arch e2k)
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^mips")
     set(_default_arch mips64)
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(powerpc|ppc64)")
+    set(_default_arch ppc64)
   else()
     set(_default_arch x86_64)
   endif()
 endif()
 
-set(BOOST_CONTEXT_ARCHITECTURE "${_default_arch}" CACHE STRING "Boost.Context architecture (arm, arm64, loongarch64, mips32, mips64, power, riscv64, s390x, i386, x86_64, combined)")
+set(BOOST_CONTEXT_ARCHITECTURE "${_default_arch}" CACHE STRING "Boost.Context architecture (alpha, arm, arm64, e2k, loongarch64, mips32, mips64, ppc32, ppc64, riscv64, s390x, sparc64, i386, x86_64, combined)")
 set_property(CACHE BOOST_CONTEXT_ARCHITECTURE PROPERTY STRINGS ${_all_archs})
 
 unset(_all_archs)
@@ -119,7 +125,11 @@ unset(_default_ext)
 
 ## Implementation
 
-set(_default_impl fcontext)
+if(BOOST_CONTEXT_ARCHITECTURE STREQUAL e2k)
+  set(_default_impl ucontext)
+else()
+  set(_default_impl fcontext)
+endif()
 
 set(BOOST_CONTEXT_IMPLEMENTATION "${_default_impl}" CACHE STRING "Boost.Context implementation (fcontext, ucontext, winfib)")
 set_property(CACHE BOOST_CONTEXT_IMPLEMENTATION PROPERTY STRINGS fcontext ucontext winfib)
@@ -146,7 +156,11 @@ if(BOOST_CONTEXT_IMPLEMENTATION STREQUAL "fcontext")
       set(ASM_LANGUAGE ASM)
     endif()
   elseif(BOOST_CONTEXT_ASSEMBLER STREQUAL armasm)
-    set(ASM_LANGUAGE ASM_ARMASM)
+    if(MSVC)
+      set(ASM_LANGUAGE ASM_MARMASM)
+    else()
+      set(ASM_LANGUAGE ASM_ARMASM)
+    endif()
   else()
     set(ASM_LANGUAGE ASM_MASM)
   endif()
@@ -186,7 +200,8 @@ if(BOOST_CONTEXT_IMPLEMENTATION STREQUAL "fcontext")
       set_property(SOURCE ${ASM_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/safeseh")
     endif()
 
-  else() # masm
+  # armasm doesn't support most of these options
+  elseif(NOT BOOST_CONTEXT_ASSEMBLER STREQUAL armasm) # masm
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
       set_property(SOURCE ${ASM_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-x" "assembler-with-cpp")
     elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -219,6 +234,8 @@ add_library(boost_context
 )
 
 add_library(Boost::context ALIAS boost_context)
+
+target_include_directories(boost_context PUBLIC include)
 
 target_link_libraries(boost_context
   PUBLIC

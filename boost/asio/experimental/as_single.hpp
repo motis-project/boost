@@ -2,7 +2,7 @@
 // experimental/as_single.hpp
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~
 //
-// Copyright (c) 2003-2025 Christopher M. Kohlhoff (chris at kohlhoff dot com)
+// Copyright (c) 2003-2026 Christopher M. Kohlhoff (chris at kohlhoff dot com)
 //
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
@@ -22,6 +22,7 @@
 
 namespace boost {
 namespace asio {
+BOOST_ASIO_INLINE_NAMESPACE_BEGIN
 namespace experimental {
 
 /// A @ref completion_token adapter used to specify that the completion handler
@@ -30,8 +31,10 @@ namespace experimental {
  * The as_single_t class is used to indicate that any arguments to the
  * completion handler should be combined and passed as a single argument.
  * If there is already one argument, that argument is passed as-is. If
- * there is more than argument, the arguments are first moved into a
+ * there is more than one argument, the arguments are first moved into a
  * @c std::tuple and that tuple is then passed to the completion handler.
+ *
+ * @sa @ref overview_token_adapters "Completion token adapters"
  */
 template <typename CompletionToken>
 class as_single_t
@@ -70,6 +73,9 @@ public:
   {
     /// Specify @c as_single_t as the default completion token type.
     typedef as_single_t default_completion_token_type;
+
+    /// The adapted executor type, without the default completion token.
+    typedef InnerExecutor executor_without_default;
 
     /// Construct the adapted executor from the inner executor type.
     executor_with_default(const InnerExecutor& ex) noexcept
@@ -124,6 +130,7 @@ as_single(CompletionToken&& completion_token)
 }
 
 } // namespace experimental
+BOOST_ASIO_INLINE_NAMESPACE_END
 } // namespace asio
 } // namespace boost
 

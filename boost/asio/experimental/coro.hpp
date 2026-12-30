@@ -29,6 +29,7 @@
 
 namespace boost {
 namespace asio {
+BOOST_ASIO_INLINE_NAMESPACE_BEGIN
 namespace experimental {
 namespace detail {
 
@@ -46,6 +47,8 @@ struct coro_with_arg;
  * Template parameter @c Yield specifies type or signature used by co_yield,
  * @c Return specifies the type used for co_return, and @c Executor specifies
  * the underlying executor type.
+ *
+ * @sa @ref overview_coro "Resumable C++20 coroutines"
  */
 template <typename Yield = void, typename Return = void,
     typename Executor = any_io_executor,
@@ -56,7 +59,7 @@ struct coro
   /// for details.
   using traits = coro_traits<Yield, Return, Executor>;
 
-  /// The value that can be passed into a symmetrical cororoutine. @c void if
+  /// The value that can be passed into a symmetrical coroutine. @c void if
   /// asymmetrical.
   using input_type = typename traits::input_type;
 
@@ -66,7 +69,7 @@ struct coro
   /// The type that can be passed out through a co_return.
   using return_type = typename traits::return_type;
 
-  /// The type received by a co_await or async_resume. Its a combination of
+  /// The type received by a co_await or async_resume. It's a combination of
   /// yield and return.
   using result_type = typename traits::result_type;
 
@@ -285,6 +288,7 @@ template<typename T, typename Executor = boost::asio::any_io_executor,
 using task = coro<void(), T, Executor, Allocator>;
 
 } // namespace experimental
+BOOST_ASIO_INLINE_NAMESPACE_END
 } // namespace asio
 } // namespace boost
 

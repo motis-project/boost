@@ -22,6 +22,7 @@
 #include <boost/container/detail/config_begin.hpp>
 #include <boost/container/detail/workaround.hpp>
 #include <boost/container/throw_exception.hpp>
+#include <boost/container/detail/operator_new_helpers.hpp>
 #include <cstddef>
 
 //!\file
@@ -64,20 +65,18 @@ class new_allocator<void>
 
    //!Default constructor
    //!Never throws
-   new_allocator() BOOST_NOEXCEPT_OR_NOTHROW
-   {}
+   BOOST_CONTAINER_DEFAULTED_DEFAULT_CTOR(new_allocator() BOOST_NOEXCEPT_OR_NOTHROW, {})
 
-   //!Constructor from other new_allocator.
+   //Implicit copy operations and destructor: keeps the allocator trivially copyable (passed in registers)
+   #if defined(BOOST_CONTAINER_DOXYGEN_INVOKED)
+   //!Trivial copy constructor from other new_allocator.
    //!Never throws
-   new_allocator(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
-   {}
+   new_allocator(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW = default;
 
-   //!Copy assignment operator from other new_allocator.
+   //!Trivial copy assignment operator from other new_allocator.
    //!Never throws
-   new_allocator& operator=(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
-   {
-       return *this;
-   }
+   new_allocator& operator=(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW = default;
+   #endif
 
    //!Constructor from related new_allocator.
    //!Never throws
@@ -103,6 +102,9 @@ class new_allocator<void>
 
 
 //! This class is a reduced STL-compatible allocator that allocates memory using operator new
+//! or compatible calls. This allocator is stateless and can be used with any type. It supports
+//! overaligned types, even if the compiler does not support overaligned operator new.
+//! It is a drop-in replacement for std::allocator
 template<class T>
 class new_allocator
 {
@@ -129,18 +131,18 @@ class new_allocator
 
    //!Default constructor
    //!Never throws
-   inline new_allocator() BOOST_NOEXCEPT_OR_NOTHROW
-   {}
+   BOOST_CONTAINER_DEFAULTED_DEFAULT_CTOR(inline new_allocator() BOOST_NOEXCEPT_OR_NOTHROW, {})
 
-   //!Constructor from other new_allocator.
+   //Implicit copy operations and destructor: keeps the allocator trivially copyable (passed in registers)
+   #if defined(BOOST_CONTAINER_DOXYGEN_INVOKED)
+   //!Trivial copy constructor from other new_allocator.
    //!Never throws
-   inline new_allocator(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
-   {}
+   new_allocator(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW = default;
 
-   //!Copy assignment operator from other new_allocator.
+   //!Trivial copy assignment operator from other new_allocator.
    //!Never throws
-   inline new_allocator& operator=(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
-   {  return *this;  }
+   new_allocator& operator=(const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW = default;
+   #endif
 
    //!Constructor from related new_allocator.
    //!Never throws
@@ -150,28 +152,22 @@ class new_allocator
 
    //!Allocates memory for an array of count elements.
    //!Throws bad_alloc if there is no enough memory
+   BOOST_CONTAINER_NODISCARD
    pointer allocate(size_type count)
    {
-      const std::size_t max_count = std::size_t(-1)/(2*sizeof(T));
-      if(BOOST_UNLIKELY(count > max_count))
-         throw_bad_alloc();
-      return static_cast<T*>(::operator new(count*sizeof(T)));
+      return dtl::operator_new_allocate<T>(count);
    }
 
    //!Deallocates previously allocated memory.
    //!Never throws
    void deallocate(pointer ptr, size_type n) BOOST_NOEXCEPT_OR_NOTHROW
    {
-      (void)n;
-      # if __cpp_sized_deallocation
-      ::operator delete((void*)ptr, n * sizeof(T));
-      #else
-      ::operator delete((void*)ptr);
-      # endif
+      return dtl::operator_delete_deallocate<T>(ptr, n);
    }
 
    //!Returns the maximum number of elements that could be allocated.
    //!Never throws
+   BOOST_CONTAINER_NODISCARD
    inline size_type max_size() const BOOST_NOEXCEPT_OR_NOTHROW
    {  return std::size_t(-1)/(2*sizeof(T));   }
 
@@ -182,14 +178,26 @@ class new_allocator
 
    //!An new_allocator always compares to true, as memory allocated with one
    //!instance can be deallocated by another instance
+   BOOST_CONTAINER_NODISCARD
    inline friend bool operator==(const new_allocator &, const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
    {  return true;   }
 
    //!An new_allocator always compares to false, as memory allocated with one
    //!instance can be deallocated by another instance
+   BOOST_CONTAINER_NODISCARD
    inline friend bool operator!=(const new_allocator &, const new_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
    {  return false;   }
 };
+
+template<class T1, class T2>
+BOOST_CONTAINER_NODISCARD
+inline bool operator==(const new_allocator<T1> &, const new_allocator<T2> &) BOOST_NOEXCEPT_OR_NOTHROW
+{  return true;   }
+
+template<class T1, class T2>
+BOOST_CONTAINER_NODISCARD
+inline bool operator!=(const new_allocator<T1> &, const new_allocator<T2> &) BOOST_NOEXCEPT_OR_NOTHROW
+{  return false;   }
 
 }  //namespace container {
 }  //namespace boost {

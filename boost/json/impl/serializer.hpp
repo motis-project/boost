@@ -10,6 +10,7 @@
 #ifndef BOOST_JSON_IMPL_SERIALIZER_HPP
 #define BOOST_JSON_IMPL_SERIALIZER_HPP
 
+#include <boost/core/detail/static_assert.hpp>
 #include <boost/describe/enum_to_string.hpp>
 #include <boost/json/conversion.hpp>
 #include <cstddef>
@@ -53,7 +54,7 @@ write_impl(writer& w, stream& ss);
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(null_like_conversion_tag, writer& w, stream& ss)
+write_impl(null_category, writer& w, stream& ss)
 {
 #if defined(_MSC_VER)
 # pragma warning( push )
@@ -70,9 +71,9 @@ write_impl(null_like_conversion_tag, writer& w, stream& ss)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(bool_conversion_tag, writer& w, stream& ss)
+write_impl(boolean_category, writer& w, stream& ss)
 {
-    BOOST_ASSERT( w.p_ );
+    BOOST_ASSERT( w.p_ ); // LCOV_EXCL_LINE
     auto const t = *reinterpret_cast<T const*>(w.p_);
 
 #if defined(_MSC_VER)
@@ -96,7 +97,7 @@ write_impl(bool_conversion_tag, writer& w, stream& ss)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(integral_conversion_tag, writer& w, stream& ss0)
+write_impl(integer_category, writer& w, stream& ss0)
 {
 #if defined(_MSC_VER)
 # pragma warning( push )
@@ -160,7 +161,7 @@ write_impl(integral_conversion_tag, writer& w, stream& ss0)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(floating_point_conversion_tag, writer& w, stream& ss0)
+write_impl(floating_point_category, writer& w, stream& ss0)
 {
 #if defined(_MSC_VER)
 # pragma warning( push )
@@ -181,7 +182,7 @@ write_impl(floating_point_conversion_tag, writer& w, stream& ss0)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(string_like_conversion_tag, writer& w, stream& ss0)
+write_impl(string_category, writer& w, stream& ss0)
 {
 #if defined(_MSC_VER)
 # pragma warning( push )
@@ -192,7 +193,7 @@ write_impl(string_like_conversion_tag, writer& w, stream& ss0)
 # pragma warning( pop )
 #endif
     {
-        string_view const sv = *reinterpret_cast<T const*>(w.p_);
+        string_view const sv = *reinterpret_cast<T const*>(w.p_); // LCOV_EXCL_LINE
         w.cs0_ = { sv.data(), sv.size() };
         return write_string(w, ss0);
     }
@@ -203,7 +204,7 @@ write_impl(string_like_conversion_tag, writer& w, stream& ss0)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(sequence_conversion_tag, writer& w, stream& ss0)
+write_impl(sequence_category, writer& w, stream& ss0)
 {
     using It = iterator_type<T const>;
     using Elem = value_type<T>;
@@ -275,7 +276,7 @@ do_arr4:
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(map_like_conversion_tag, writer& w, stream& ss0)
+write_impl(map_category, writer& w, stream& ss0)
 {
     using It = iterator_type<T const>;
     using Mapped = mapped_type<T>;
@@ -394,7 +395,7 @@ struct serialize_tuple_elem_helper
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(tuple_conversion_tag, writer& w, stream& ss0)
+write_impl(tuple_category, writer& w, stream& ss0)
 {
     T const* pt;
     local_stream ss(ss0);
@@ -521,7 +522,7 @@ do_obj4:
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(described_class_conversion_tag, writer& w, stream& ss0)
+write_impl(described_class_category, writer& w, stream& ss0)
 {
     using Ds = described_members<T>;
 
@@ -597,7 +598,7 @@ do_obj6:
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(described_enum_conversion_tag, writer& w, stream& ss)
+write_impl(described_enum_category, writer& w, stream& ss)
 {
 #ifdef BOOST_DESCRIBE_CXX14
     using Integer = typename std::underlying_type<T>::type;
@@ -681,7 +682,7 @@ struct serialize_variant_elem_helper<T, false>
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(variant_conversion_tag, writer& w, stream& ss)
+write_impl(variant_category, writer& w, stream& ss)
 {
     T const* pt;
 
@@ -725,7 +726,7 @@ write_impl(variant_conversion_tag, writer& w, stream& ss)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(optional_conversion_tag, writer& w, stream& ss)
+write_impl(optional_category, writer& w, stream& ss)
 {
     using Elem = value_result_type<T>;
 
@@ -774,7 +775,7 @@ write_impl(optional_conversion_tag, writer& w, stream& ss)
 template<class T, bool StackEmpty>
 BOOST_FORCEINLINE
 bool
-write_impl(path_conversion_tag, writer& w, stream& ss)
+write_impl(path_category, writer& w, stream& ss)
 {
 #if defined(_MSC_VER)
 # pragma warning( push )
@@ -822,7 +823,8 @@ template<class T, bool StackEmpty>
 bool
 write_impl(writer& w, stream& ss)
 {
-    using cat = detail::generic_conversion_category<T>;
+    using cat = get_conversion_category<
+        T, void, direct_custom_checks, direct_fallback_checks>;
     return write_impl<T, StackEmpty>( cat(), w, ss );
 }
 
@@ -832,8 +834,8 @@ template<class T>
 void
 serializer::reset(T const* p) noexcept
 {
-    BOOST_STATIC_ASSERT( !std::is_pointer<T>::value );
-    BOOST_STATIC_ASSERT( std::is_object<T>::value );
+    BOOST_CORE_STATIC_ASSERT( !std::is_pointer<T>::value );
+    BOOST_CORE_STATIC_ASSERT( std::is_object<T>::value );
 
     p_ = p;
     fn0_ = &detail::write_impl<T, true>;

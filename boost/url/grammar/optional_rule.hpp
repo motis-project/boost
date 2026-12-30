@@ -1,5 +1,6 @@
 //
 // Copyright (c) 2016-2019 Vinnie Falco (vinnie dot falco at gmail dot com)
+// Copyright (c) 2022 Alan de Freitas (alandefreitas@gmail.com)
 //
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
@@ -15,6 +16,7 @@
 #include <boost/url/error_types.hpp>
 #include <boost/url/grammar/type_traits.hpp>
 #include <boost/core/empty_value.hpp>
+#include <boost/core/detail/static_assert.hpp>
 #include <boost/assert.hpp>
 
 namespace boost {
@@ -29,6 +31,7 @@ struct optional_rule_t
     using value_type = boost::optional<
         typename Rule::value_type>;
 
+    BOOST_URL_CXX14_CONSTEXPR
     system::result<value_type>
     parse(
         char const*& it,
@@ -88,7 +91,7 @@ optional_rule(
     R const& r) ->
         implementation_defined::optional_rule_t<R>
 {
-    BOOST_STATIC_ASSERT(grammar::is_rule<R>::value);
+    BOOST_CORE_STATIC_ASSERT(grammar::is_rule<R>::value);
     return { r };
 }
 

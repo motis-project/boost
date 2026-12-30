@@ -57,14 +57,26 @@ class static_storage_allocator
    inline static_storage_allocator() BOOST_NOEXCEPT_OR_NOTHROW
    {}
 
+   //Empty user-provided copy operations: the buffer is handled by static_vector
    inline static_storage_allocator(const static_storage_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
    {}
 
    inline static_storage_allocator & operator=(const static_storage_allocator &) BOOST_NOEXCEPT_OR_NOTHROW
    {  return *this;  }
 
-   inline T* internal_storage() const BOOST_NOEXCEPT_OR_NOTHROW
-   {  return move_detail::launder_cast<T*>(&storage);  }
+   //GCC in C++03 regressions fails, due to a bug in strict-aliasing optimizations
+   #if defined(BOOST_CONTAINER_GCC_PRAGMAS) && (BOOST_GCC >= 120000) && (BOOST_CXX_VERSION < 201103L)
+   #pragma GCC push_options
+   #pragma GCC optimize("no-strict-aliasing")
+   #endif
+
+   BOOST_CONTAINER_FORCEINLINE T* internal_storage() const BOOST_NOEXCEPT_OR_NOTHROW
+   //Avoiding launder due to performance regressions, see https://github.com/boostorg/container/issues/309
+   {  return const_cast<T*>(static_cast<const T*>(static_cast<const void*>(storage.data)));  }
+
+   #if defined(BOOST_CONTAINER_GCC_PRAGMAS) && (BOOST_GCC >= 120000) && (BOOST_CXX_VERSION < 201103L)
+   #pragma GCC pop_options
+   #endif
 
    BOOST_STATIC_CONSTEXPR std::size_t internal_capacity = N;
 
@@ -106,7 +118,13 @@ template<class Options>
 struct get_vector_opt_from_static_vector_opt
 {
    typedef typename get_static_vector_opt<Options>::type options_t;
-   typedef vector_opt<void, typename options_t::stored_size_type> type;
+   //No stored_size: the same vector options as the default static_vector, so that
+   //the conversions between them compile
+   typedef typename if_c
+      < is_same<typename options_t::stored_size_type, void>::value
+      , void
+      , vector_opt<void, typename options_t::stored_size_type>
+      >::type type;
 };
 
 template<>
@@ -174,6 +192,13 @@ class static_vector
    typedef vector<T, allocator_type, options_type> base_t;
 
    BOOST_COPYABLE_AND_MOVABLE(static_vector)
+
+   //Capacity must be representable by the stored_size option
+   typedef typename default_if_void
+      <typename dtl::get_static_vector_opt<Options>::type::stored_size_type, std::size_t>::type opt_stored_size_t;
+   BOOST_CONTAINER_STATIC_ASSERT_MSG
+      ( (Capacity <= std::size_t(opt_stored_size_t(-1)))
+      , "Capacity is too big for the stored_size option");
 
    template<class U, std::size_t OtherCapacity, class OtherOptions>
    friend class static_vector;
@@ -287,7 +312,11 @@ public:
     //! @par Complexity
     //!   Linear O(N).
     template <typename Iterator>
-    inline static_vector(Iterator first, Iterator last)
+    inline static_vector(Iterator first, Iterator last
+      #if !defined(BOOST_CONTAINER_DOXYGEN_INVOKED)
+      , typename dtl::disable_if_convertible<Iterator, size_type>::type * = 0
+      #endif
+      )
         : base_t(first, last)
     {}
 
@@ -350,7 +379,7 @@ public:
     //!   Linear O(N).
     template <std::size_t C, class O>
     inline static_vector(static_vector<T, C, O> const& other)
-        : base_t(other)
+        : base_t(other.begin(), other.end())
     {}
 
     //! @brief Move constructor. Moves Values stored in the other static_vector to this one.
@@ -358,8 +387,7 @@ public:
     //! @param other    The static_vector which content will be moved to this one.
     //!
     //! @par Throws
-    //!   @li If \c has_nothrow_move<T>::value is \c true and T's move constructor throws.
-    //!   @li If \c has_nothrow_move<T>::value is \c false and T's copy constructor throws.
+    //!   @li If T's move constructor throws.
     //!
     //! @par Complexity
     //!   Linear O(N).
@@ -375,15 +403,14 @@ public:
     //! @param other    The static_vector which content will be moved to this one.
     //!
     //! @par Throws
-    //!   @li If \c has_nothrow_move<T>::value is \c true and T's move constructor throws.
-    //!   @li If \c has_nothrow_move<T>::value is \c false and T's copy constructor throws.
+    //!   @li If T's move constructor throws.
     //!   @li If \c throw_on_overflow<true> option is set and the container runs out of capacity.
     //!
     //! @par Complexity
     //!   Linear O(N).
     template <std::size_t C, class O>
     inline static_vector(BOOST_RV_REF_BEG static_vector<T, C, O> BOOST_RV_REF_END other)
-        : base_t(BOOST_MOVE_BASE(typename static_vector<T BOOST_MOVE_I C>::base_t, other))
+        : base_t(BOOST_MOVE_BASE(typename static_vector<T BOOST_MOVE_I C BOOST_MOVE_I O>::base_t, other))
     {}
 
     //! @brief Copy assigns Values stored in the other static_vector to this one.
@@ -439,13 +466,13 @@ public:
     //! @param other    The static_vector which content will be moved to this one.
     //!
     //! @par Throws
-    //!   @li If \c has_nothrow_move<T>::value is \c true and T's move constructor or move assignment throws.
-    //!   @li If \c has_nothrow_move<T>::value is \c false and T's copy constructor or copy assignment throws.
+    //!   @li If T's move constructor or move assignment throws.
     //!
     //! @par Complexity
     //!   Linear O(N).
     inline static_vector & operator=(BOOST_RV_REF(static_vector) other)
-       BOOST_NOEXCEPT_IF(boost::container::dtl::is_nothrow_move_assignable<value_type>::value)
+       BOOST_NOEXCEPT_IF(boost::container::dtl::is_nothrow_move_assignable<value_type>::value
+                      && boost::container::dtl::is_nothrow_move_constructible<value_type>::value)
     {
         return static_cast<static_vector&>(base_t::operator=(BOOST_MOVE_BASE(base_t, other)));
     }
@@ -457,8 +484,7 @@ public:
     //! @param other    The static_vector which content will be moved to this one.
     //!
     //! @par Throws
-    //!   @li If \c has_nothrow_move<T>::value is \c true and T's move constructor or move assignment throws.
-    //!   @li If \c has_nothrow_move<T>::value is \c false and T's copy constructor or copy assignment throws.
+    //!   @li If T's move constructor or move assignment throws.
     //!   @li If \c throw_on_overflow<true> option is set and the container runs out of capacity.
     //!
     //! @par Complexity
@@ -467,7 +493,7 @@ public:
     inline static_vector & operator=(BOOST_RV_REF_BEG static_vector<T, C, O> BOOST_RV_REF_END other)
     {
         return static_cast<static_vector&>(base_t::operator=
-         (BOOST_MOVE_BASE(typename static_vector<T BOOST_MOVE_I C>::base_t, other)));
+         (BOOST_MOVE_BASE(typename static_vector<T BOOST_MOVE_I C BOOST_MOVE_I O>::base_t, other)));
     }
 
 #ifdef BOOST_CONTAINER_DOXYGEN_INVOKED
@@ -486,8 +512,7 @@ public:
     //! @param other    The static_vector which content will be swapped with this one's content.
     //!
     //! @par Throws
-    //!   @li If \c has_nothrow_move<T>::value is \c true and T's move constructor or move assignment throws,
-    //!   @li If \c has_nothrow_move<T>::value is \c false and T's copy constructor or copy assignment throws,
+    //!   @li If T's move constructor or move assignment throws.
     //!
     //! @par Complexity
     //!   Linear O(N).
@@ -500,8 +525,7 @@ public:
     //! @param other    The static_vector which content will be swapped with this one's content.
     //!
     //! @par Throws
-    //!   @li If \c has_nothrow_move<T>::value is \c true and T's move constructor or move assignment throws,
-    //!   @li If \c has_nothrow_move<T>::value is \c false and T's copy constructor or copy assignment throws,
+    //!   @li If T's move constructor or move assignment throws.
     //!   @li If \c throw_on_overflow<true> option is set and the container runs out of capacity.
     //!
     //! @par Complexity
@@ -597,7 +621,35 @@ public:
     //!
     //! @par Complexity
     //!   Constant O(1).
-    void push_back(BOOST_RV_REF(value_type) value);
+    void push_back(value_type &&value);
+
+    //! @pre <tt>size() < capacity()</tt>. Otherwise, the behavior is undefined.
+    //!
+    //! @brief Adds a copy of value at the end.
+    //!
+    //! @param value    The value used to copy construct the new element.
+    //!
+    //! @par Throws
+    //!   @li If T's copy constructor throws.
+    //!   @li If \c throw_on_overflow<true> option is set and the container runs out of capacity.
+    //!
+    //! @par Complexity
+    //!   Constant O(1).
+    void unchecked_push_back(value_type const& value);
+
+    //! @pre <tt>size() < capacity()</tt>. Otherwise, the behavior is undefined.
+    //!
+    //! @brief Moves value to the end.
+    //!
+    //! @param value    The value to move construct the new element.
+    //!
+    //! @par Throws
+    //!   @li If T's move constructor throws.
+    //!   @li If \c throw_on_overflow<true> option is set and the container runs out of capacity.
+    //!
+    //! @par Complexity
+    //!   Constant O(1).
+    void unchecked_push_back(value_type &&value);
 
     //! @pre <tt>!empty()</tt>
     //!
@@ -794,6 +846,23 @@ public:
     template<class ...Args>
     reference emplace_back(Args &&...args);
 
+    //! @pre <tt>size() < capacity()</tt>. Otherwise, the behavior is undefined.
+    //!
+    //! @brief Inserts a T constructed with
+    //!   \c std::forward<Args>(args)... in the end of the container.
+    //!
+    //! @return A reference to the created object.
+    //!
+    //! @param args     The arguments of the constructor of the new element which will be created at the end of the container.
+    //!
+    //! @par Throws
+    //!   @li If in-place constructor throws
+    //!
+    //! @par Complexity
+    //!   Constant O(1).
+    template<class ...Args>
+    reference unchecked_emplace_back(Args &&...args);
+
     //! @pre
     //!  @li \c p must be a valid iterator of \c *this in range <tt>[begin(), end()]</tt>
     //!  @li <tt>size() < capacity()</tt>
@@ -819,7 +888,8 @@ public:
     //!   Nothing.
     //!
     //! @par Complexity
-    //!   Constant O(1).
+    //!   @li If \c is_trivially_destructible<T>::value is \c true Constant O(1).
+    //!   @li If \c is_trivially_destructible<T>::value is \c false Linear O(N).
     void clear()  BOOST_NOEXCEPT_OR_NOTHROW;
 
     //! @pre <tt>i < size()</tt>
@@ -1226,8 +1296,6 @@ public:
 
 //! @brief Checks if contents of two static_vectors are equal.
 //!
-//! @ingroup static_vector_non_member
-//!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
 //!
@@ -1239,8 +1307,6 @@ template<typename V, std::size_t C1, std::size_t C2, class O1, class O2>
 bool operator== (static_vector<V, C1, O1> const& x, static_vector<V, C2, O2> const& y);
 
 //! @brief Checks if contents of two static_vectors are not equal.
-//!
-//! @ingroup static_vector_non_member
 //!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
@@ -1254,8 +1320,6 @@ bool operator!= (static_vector<V, C1, O1> const& x, static_vector<V, C2, O2> con
 
 //! @brief Lexicographically compares static_vectors.
 //!
-//! @ingroup static_vector_non_member
-//!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
 //!
@@ -1267,8 +1331,6 @@ template<typename V, std::size_t C1, std::size_t C2, class O1, class O2>
 bool operator< (static_vector<V, C1, O1> const& x, static_vector<V, C2, O2> const& y);
 
 //! @brief Lexicographically compares static_vectors.
-//!
-//! @ingroup static_vector_non_member
 //!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
@@ -1282,8 +1344,6 @@ bool operator> (static_vector<V, C1, O1> const& x, static_vector<V, C2, O2> cons
 
 //! @brief Lexicographically compares static_vectors.
 //!
-//! @ingroup static_vector_non_member
-//!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
 //!
@@ -1295,8 +1355,6 @@ template<typename V, std::size_t C1, std::size_t C2, class O1, class O2>
 bool operator<= (static_vector<V, C1, O1> const& x, static_vector<V, C2, O2> const& y);
 
 //! @brief Lexicographically compares static_vectors.
-//!
-//! @ingroup static_vector_non_member
 //!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
@@ -1311,8 +1369,6 @@ bool operator>= (static_vector<V, C1, O1> const& x, static_vector<V, C2, O2> con
 //! @brief Swaps contents of two static_vectors.
 //!
 //! This function calls static_vector::swap().
-//!
-//! @ingroup static_vector_non_member
 //!
 //! @param x    The first static_vector.
 //! @param y    The second static_vector.
@@ -1334,6 +1390,28 @@ inline void swap(static_vector<V, C1, O1> & x, static_vector<V, C2, O2> & y
 }
 
 #endif // BOOST_CONTAINER_DOXYGEN_INVOKED
+
+//! <b>Effects</b>: Erases all elements that compare equal to v from the container c.
+//!
+//! <b>Complexity</b>: Linear.
+template <class T, std::size_t N, class O, class U>
+inline typename static_vector<T, N, O>::size_type erase(static_vector<T, N, O>& c, const U& v)
+{
+   typename static_vector<T, N, O>::size_type old_size = c.size();
+   c.erase(boost::container::remove(c.begin(), c.end(), v), c.end());
+   return old_size - c.size();
+}
+
+//! <b>Effects</b>: Erases all elements that satisfy the predicate pred from the container c.
+//!
+//! <b>Complexity</b>: Linear.
+template <class T, std::size_t N, class O, class Pred>
+inline typename static_vector<T, N, O>::size_type erase_if(static_vector<T, N, O>& c, Pred pred)
+{
+   typename static_vector<T, N, O>::size_type old_size = c.size();
+   c.erase(boost::container::remove_if(c.begin(), c.end(), pred), c.end());
+   return old_size - c.size();
+}
 
 }} // namespace boost::container
 

@@ -1,5 +1,5 @@
 # Copyright 2019 Mike Dev
-# Copyright 2020-2022 Andrey Semashev
+# Copyright 2020-2026 Andrey Semashev
 #
 # Distributed under the Boost Software License, Version 1.0.
 # See accompanying file LICENSE_1_0.txt or copy at https://www.boost.org/LICENSE_1_0.txt
@@ -7,7 +7,7 @@
 # NOTE: CMake support for Boost.Filesystem is currently experimental at best
 #       and the interface is likely to change in the future
 
-cmake_minimum_required(VERSION 3.5...3.16)
+cmake_minimum_required(VERSION 3.8...3.16)
 project(BoostFilesystem VERSION "${BOOST_SUPERPROJECT_VERSION}" LANGUAGES CXX)
 
 include(CheckCXXSourceCompiles)
@@ -20,6 +20,8 @@ set(BOOST_FILESYSTEM_DISABLE_GETRANDOM OFF CACHE BOOL "Disable usage of getrando
 set(BOOST_FILESYSTEM_DISABLE_ARC4RANDOM OFF CACHE BOOL "Disable usage of arc4random API in Boost.Filesystem")
 set(BOOST_FILESYSTEM_DISABLE_BCRYPT OFF CACHE BOOL "Disable usage of BCrypt API in Boost.Filesystem")
 set(BOOST_FILESYSTEM_EMSCRIPTEN_USE_WASI OFF CACHE BOOL "Use WASI under emscripten in Boost.Filesystem")
+set(BOOST_FILESYSTEM_ALLOW_UNDEFINED_SYMBOLS OFF CACHE BOOL "Allow building Boost.Filesystem shared library with unresolved symbols")
+set(BOOST_FILESYSTEM_USE_UTF8_CODECVT_FACET OFF CACHE BOOL "Use UTF-8 codecvt facet by default for path character code conversion in Boost.Filesystem")
 
 # Note: We can't use the Boost::library targets in the configure checks as they may not yet be included
 # by the superproject when this CMakeLists.txt is included. We also don't want to hardcode include paths
@@ -68,7 +70,7 @@ set(BOOST_FILESYSTEM_SOURCES
     src/unique_path.cpp
     src/utf8_codecvt_facet.cpp
 )
-if(WIN32 OR CYGWIN)
+if((WIN32 OR CYGWIN) AND NOT BOOST_FILESYSTEM_USE_UTF8_CODECVT_FACET)
     list(APPEND BOOST_FILESYSTEM_SOURCES src/windows_file_codecvt.cpp)
 endif()
 
@@ -89,7 +91,7 @@ target_compile_features(boost_filesystem PUBLIC
 )
 
 get_target_property(BOOST_FILESYSTEM_TARGET_TYPE boost_filesystem TYPE)
-if(BOOST_FILESYSTEM_TARGET_TYPE STREQUAL "SHARED_LIBRARY")
+if(BOOST_FILESYSTEM_TARGET_TYPE STREQUAL "SHARED_LIBRARY" AND NOT BOOST_FILESYSTEM_ALLOW_UNDEFINED_SYMBOLS)
     set(CMAKE_REQUIRED_LIBRARIES "-Wl,--no-undefined")
     check_cxx_source_compiles("#include <${CMAKE_CURRENT_SOURCE_DIR}/config/has_linkflag_no_undefined.cpp>" BOOST_FILESYSTEM_HAS_LINKFLAG_NO_UNDEFINED)
     unset(CMAKE_REQUIRED_LIBRARIES)
@@ -225,24 +227,27 @@ if(BOOST_FILESYSTEM_HAS_FALLOCATE)
     target_compile_definitions(boost_filesystem PRIVATE BOOST_FILESYSTEM_HAS_FALLOCATE)
 endif()
 
-#target_link_libraries(boost_filesystem
-#    PUBLIC
-#        Boost::assert
-#        Boost::config
-#        Boost::container_hash
-#        Boost::detail
-#        Boost::io
-#        Boost::iterator
-#        Boost::smart_ptr
-#        Boost::system
-#        Boost::type_traits
-#
-#    PRIVATE
-#        Boost::core
-#        Boost::predef
-#        Boost::scope
-#)
-target_link_libraries(boost_filesystem PUBLIC boost)
+if(BOOST_FILESYSTEM_USE_UTF8_CODECVT_FACET)
+    target_compile_definitions(boost_filesystem PRIVATE BOOST_FILESYSTEM_USE_UTF8_CODECVT_FACET)
+endif()
+
+target_link_libraries(boost_filesystem
+    PUBLIC
+        Boost::assert
+        Boost::config
+        Boost::container_hash
+        Boost::detail
+        Boost::io
+        Boost::iterator
+        Boost::smart_ptr
+        Boost::system
+        Boost::type_traits
+
+    PRIVATE
+        Boost::core
+        Boost::predef
+        Boost::scope
+)
 
 if(NOT BOOST_FILESYSTEM_HAS_CXX20_ATOMIC_REF)
     target_compile_definitions(boost_filesystem PRIVATE BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF)
@@ -265,8 +270,8 @@ if(WIN32)
         endif()
     endif()
 
-    #target_link_libraries(boost_filesystem
-    #    PRIVATE
-    #        Boost::winapi
-    #)
+    target_link_libraries(boost_filesystem
+        PRIVATE
+            Boost::winapi
+    )
 endif()

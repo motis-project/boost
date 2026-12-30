@@ -10,6 +10,7 @@
 #ifndef BOOST_JSON_IMPL_OBJECT_IPP
 #define BOOST_JSON_IMPL_OBJECT_IPP
 
+#include <boost/core/detail/static_assert.hpp>
 #include <boost/container_hash/hash.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/detail/digest.hpp>
@@ -128,9 +129,8 @@ allocate(
     std::uintptr_t salt,
     storage_ptr const& sp)
 {
-    BOOST_STATIC_ASSERT(
-        alignof(key_value_pair) >=
-        alignof(index_t));
+    BOOST_CORE_STATIC_ASSERT(
+        alignof(key_value_pair) >= alignof(index_t));
     BOOST_ASSERT(capacity > 0);
     BOOST_ASSERT(capacity <= max_size());
     table* p;
@@ -186,9 +186,24 @@ object::
 revert_insert::
 destroy() noexcept
 {
-    obj_->destroy(
-        &(*obj_->t_)[size_],
-        obj_->end());
+    // when no reallocation happened, insert_impl linked each rolled-back
+    // element into a bucket of the live table; unlink them while their keys
+    // are still valid, otherwise a bucket head is left pointing at a slot
+    // that is about to be destroyed
+    if( !t_ && !obj_->t_->is_small() )
+    {
+        key_value_pair* const first = &(*obj_->t_)[size_];
+        key_value_pair* last = obj_->end();
+        while( last != first )
+        {
+            --last;
+            obj_->remove( obj_->t_->bucket( last->key() ), *last );
+        }
+    }
+    if(! obj_->sp_.is_not_shared_and_deallocate_is_trivial())
+        obj_->destroy(
+            &(*obj_->t_)[size_],
+            obj_->end());
 }
 
 //----------------------------------------------------------

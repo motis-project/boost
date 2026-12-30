@@ -1,5 +1,5 @@
 /* Finaliser for a very simple result type
-(C) 2017-2025 Niall Douglas <http://www.nedproductions.biz/> (5 commits)
+(C) 2017-2026 Niall Douglas <http://www.nedproductions.biz/> (5 commits)
 File Created: Oct 2017
 
 
@@ -128,7 +128,10 @@ namespace detail
       {
         return this->_state._value != o.value();
       }
-      return false;
+      // A result holding an error (or an exception) is never equal to a success
+      // sugar: returning false here made every failed result compare BOTH equal
+      // and unequal to the same success value (reviewer P0 r2:core-headers-1).
+      return true;
     }
     constexpr bool operator!=(const success_type<void> &o) const noexcept
     {

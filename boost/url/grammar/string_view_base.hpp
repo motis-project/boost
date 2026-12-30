@@ -28,7 +28,7 @@ namespace grammar {
     This base class is used to provide common
     member functions for reference types that
     behave like string views. This cannot be
-    instantiated directly; Instead, derive
+    instantiated directly; instead, derive
     from the type and provide constructors
     which offer any desired preconditions
     and invariants.
@@ -130,7 +130,7 @@ public:
 
         @return A string view with the same contents
      */
-    operator
+    constexpr operator
     core::string_view() const noexcept
     {
         return s_;
@@ -159,7 +159,7 @@ public:
     */
     explicit
     operator
-    std::string() const noexcept
+    std::string() const
     {
         return std::string(s_);
     }

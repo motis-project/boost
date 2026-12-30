@@ -2,7 +2,7 @@
 # Distributed under the Boost Software License, Version 1.0.
 # https://www.boost.org/LICENSE_1_0.txt
 
-cmake_minimum_required(VERSION 3.5...3.16)
+cmake_minimum_required(VERSION 3.8...3.16)
 
 project(boost_graph VERSION "${BOOST_SUPERPROJECT_VERSION}" LANGUAGES CXX)
 
@@ -17,46 +17,33 @@ target_include_directories(boost_graph PUBLIC include)
 
 target_link_libraries(boost_graph
   PUBLIC
-    Boost::algorithm
     Boost::any
     Boost::array
     Boost::assert
-    Boost::bimap
-    Boost::bind
     Boost::concept_check
     Boost::config
     Boost::container_hash
-    Boost::conversion
     Boost::core
     Boost::detail
-    Boost::foreach
     Boost::function
     Boost::integer
     Boost::iterator
     Boost::lexical_cast
-    Boost::math
-    Boost::move
+    Boost::mp11
     Boost::mpl
     Boost::multi_index
+    Boost::int128
     Boost::optional
     Boost::parameter
     Boost::preprocessor
     Boost::property_map
-    Boost::property_tree
     Boost::random
     Boost::range
-    Boost::serialization
-    Boost::smart_ptr
-    Boost::spirit
-    Boost::static_assert
     Boost::throw_exception
-    Boost::tti
     Boost::tuple
     Boost::type_traits
-    Boost::typeof
     Boost::unordered
     Boost::utility
-    Boost::xpressive
   PRIVATE
     Boost::regex
 )

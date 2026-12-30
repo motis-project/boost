@@ -125,12 +125,12 @@ struct Format_Type
 //        return SAMPLEFORMAT_INT;
 //    }
 //
-//    else if( is_floating_point< Channel >::value )
+//    else if( std::is_floating_point< Channel >::value )
 //    {
 //        return SAMPLEFORMAT_IEEEFP;
 //    }
 //
-//    io_error( "Unkown channel format." );
+//    io_error( "Unknown channel format." );
 //}
 
 // The following two functions look the same but are different since one is using

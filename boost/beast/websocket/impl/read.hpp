@@ -99,6 +99,8 @@ public:
             if(! impl.rd_block.try_lock(this))
             {
             do_suspend:
+                if(impl.check_cancelled(ec, this->cancelled()))
+                    return this->complete(cont, ec, bytes_written_);
                 BOOST_ASIO_CORO_YIELD
                 {
                     BOOST_ASIO_HANDLER_LOCATION((
@@ -182,6 +184,8 @@ public:
                         goto close;
                     }
                     BOOST_ASSERT(impl.rd_block.is_locked(this));
+                    if(impl.check_cancelled(ec, this->cancelled()))
+                        goto upcall;
                     BOOST_ASIO_CORO_YIELD
                     {
                         BOOST_ASIO_HANDLER_LOCATION((
@@ -243,7 +247,8 @@ public:
                                     net::dispatch(ex, std::move(*this));
                                 }
                                 BOOST_ASSERT(cont);
-                                // VFALCO call check_stop_now() here?
+                                if(impl.check_stop_now(ec))
+                                    goto upcall;
                             }
                         }
                         {
@@ -303,6 +308,8 @@ public:
 
                         // Send pong
                         BOOST_ASSERT(impl.wr_block.is_locked(this));
+                        if(impl.check_cancelled(ec, this->cancelled()))
+                            goto upcall;
                         BOOST_ASIO_CORO_YIELD
                         {
                             BOOST_ASIO_HANDLER_LOCATION((
@@ -342,6 +349,8 @@ public:
                                     net::dispatch(ex, std::move(*this));
                                 }
                                 BOOST_ASSERT(cont);
+                                if(impl.check_stop_now(ec))
+                                    goto upcall;
                             }
                         }
                         auto const cb = buffers_prefix(clamp(
@@ -374,6 +383,8 @@ public:
                                     net::dispatch(ex, std::move(*this));
                                 }
                                 BOOST_ASSERT(cont);
+                                if(impl.check_stop_now(ec))
+                                    goto upcall;
                             }
                         }
                         auto const cb = buffers_prefix(clamp(
@@ -429,6 +440,8 @@ public:
                     {
                         // Fill the read buffer first, otherwise we
                         // get fewer bytes at the cost of one I/O.
+                        if(impl.check_cancelled(ec, this->cancelled()))
+                            goto upcall;
                         BOOST_ASIO_CORO_YIELD
                         {
                             BOOST_ASIO_HANDLER_LOCATION((
@@ -481,6 +494,8 @@ public:
                         BOOST_ASSERT(buffer_bytes(cb_) > 0);
                         BOOST_ASSERT(buffer_bytes(buffers_prefix(
                             clamp(impl.rd_remain), cb_)) > 0);
+                        if(impl.check_cancelled(ec, this->cancelled()))
+                            goto upcall;
                         BOOST_ASIO_CORO_YIELD
                         {
                             BOOST_ASIO_HANDLER_LOCATION((
@@ -531,6 +546,8 @@ public:
                         ! did_read_)
                     {
                         // read new
+                        if(impl.check_cancelled(ec, this->cancelled()))
+                            goto upcall;
                         BOOST_ASIO_CORO_YIELD
                         {
                             BOOST_ASIO_HANDLER_LOCATION((
@@ -560,8 +577,6 @@ public:
                         zs.avail_out = out.size();
                         BOOST_ASSERT(zs.avail_out > 0);
                     }
-                    // boolean to track the end of the message.
-                    bool fin = false;
                     if(impl.rd_remain > 0)
                     {
                         if(impl.rd_buf.size() > 0)
@@ -577,26 +592,26 @@ public:
                         {
                             break;
                         }
+                        impl.inflate(zs, ec);
+                        if(impl.check_stop_now(ec))
+                            goto upcall;
+                        impl.rd_remain -= zs.total_in;
+                        impl.rd_buf.consume(zs.total_in);
                     }
                     else if(impl.rd_fh.fin)
                     {
-                        // append the empty block codes
-                        static std::uint8_t constexpr
-                            empty_block[4] = { 0x00, 0x00, 0xff, 0xff };
-                        zs.next_in = empty_block;
-                        zs.avail_in = sizeof(empty_block);
-                        fin = true;
+                        impl.inflate_with_eb(zs, ec);
+                        if(impl.check_stop_now(ec))
+                            goto upcall;
+                        if(zs.total_out == 0)
+                        {
+                            impl.do_context_takeover_read(impl.role);
+                            impl.rd_done = true;
+                            break;
+                        }
                     }
                     else
                     {
-                        break;
-                    }
-                    impl.inflate(zs, zlib::Flush::sync, ec);
-                    if(impl.check_stop_now(ec))
-                        goto upcall;
-                    if(fin && zs.total_out == 0) {
-                        impl.do_context_takeover_read(impl.role);
-                        impl.rd_done = true;
                         break;
                     }
                     if(impl.rd_msg_max && beast::detail::sum_exceeds(
@@ -609,10 +624,6 @@ public:
                     }
                     cb_.consume(zs.total_out);
                     impl.rd_size += zs.total_out;
-                    if (! fin) {
-                        impl.rd_remain -= zs.total_in;
-                        impl.rd_buf.consume(zs.total_in);
-                    }
                     bytes_written_ += zs.total_out;
                 }
                 if(impl.rd_op == detail::opcode::text)
@@ -676,6 +687,8 @@ public:
 
                 // Send close frame
                 BOOST_ASSERT(impl.wr_block.is_locked(this));
+                if(impl.check_cancelled(ec, this->cancelled()))
+                    goto upcall;
                 BOOST_ASIO_CORO_YIELD
                 {
                     BOOST_ASIO_HANDLER_LOCATION((
@@ -693,6 +706,8 @@ public:
             // Teardown
             using beast::websocket::async_teardown;
             BOOST_ASSERT(impl.wr_block.is_locked(this));
+            if(impl.check_cancelled(ec, this->cancelled()))
+                goto upcall;
             BOOST_ASIO_CORO_YIELD
             {
                 BOOST_ASIO_HANDLER_LOCATION((
@@ -789,6 +804,8 @@ public:
             do
             {
                 // VFALCO TODO use boost::beast::bind_continuation
+                if(impl.check_cancelled(ec, this->cancelled()))
+                    goto upcall;
                 BOOST_ASIO_CORO_YIELD
                 {
                     auto mb = beast::detail::dynamic_buffer_prepare(b_,
@@ -1304,8 +1321,6 @@ loop:
                 zs.avail_out = out.size();
                 BOOST_ASSERT(zs.avail_out > 0);
             }
-            // boolean to track the end of the message.
-            bool fin = false;
             if(impl.rd_remain > 0)
             {
                 if(impl.rd_buf.size() > 0)
@@ -1344,26 +1359,26 @@ loop:
                 {
                     break;
                 }
+                impl.inflate(zs, ec);
+                if(impl.check_stop_now(ec))
+                    return bytes_written;
+                impl.rd_remain -= zs.total_in;
+                impl.rd_buf.consume(zs.total_in);
             }
             else if(impl.rd_fh.fin)
             {
-                // append the empty block codes
-                static std::uint8_t constexpr
-                    empty_block[4] = { 0x00, 0x00, 0xff, 0xff };
-                zs.next_in = empty_block;
-                zs.avail_in = sizeof(empty_block);
-                fin = true;
+                impl.inflate_with_eb(zs, ec);
+                if(impl.check_stop_now(ec))
+                    return bytes_written;
+                if(zs.total_out == 0)
+                {
+                    impl.do_context_takeover_read(impl.role);
+                    impl.rd_done = true;
+                    break;
+                }
             }
             else
             {
-                break;
-            }
-            impl.inflate(zs, zlib::Flush::sync, ec);
-            if(impl.check_stop_now(ec))
-                return bytes_written;
-            if (fin && zs.total_out == 0) {
-                impl.do_context_takeover_read(impl.role);
-                impl.rd_done = true;
                 break;
             }
             if(impl.rd_msg_max && beast::detail::sum_exceeds(
@@ -1375,10 +1390,6 @@ loop:
             }
             cb.consume(zs.total_out);
             impl.rd_size += zs.total_out;
-            if (! fin) {
-                impl.rd_remain -= zs.total_in;
-                impl.rd_buf.consume(zs.total_in);
-            }
             bytes_written += zs.total_out;
         }
         if(impl.rd_op == detail::opcode::text)

@@ -9,15 +9,13 @@
 
 #include <boost/redis/resp3/parser.hpp>
 #include <boost/redis/resp3/type.hpp>
+#include <boost/redis/error.hpp>
 
 #include <boost/system/system_error.hpp>
 #include <boost/throw_exception.hpp>
 
 #include <string>
 #include <tuple>
-
-// NOTE: Consider detecting tuples in the type in the parameter pack
-// to calculate the header size correctly.
 
 namespace boost::redis::resp3 {
 
@@ -34,6 +32,10 @@ namespace boost::redis::resp3 {
  *     boost_redis_to_bulk(payload, str);
  *  }
  *  @endcode
+ *
+ *  The function must add exactly one bulk string RESP3 node.
+ *  If you're using `boost_redis_to_bulk` with a string argument,
+ *  you're safe.
  *
  *  @param payload Storage on which data will be copied into.
  *  @param data Data that will be serialized and stored in `payload`.
@@ -100,6 +102,11 @@ struct bulk_counter<std::pair<T, U>> {
    static constexpr auto size = 2U;
 };
 
+template <class... T>
+struct bulk_counter<std::tuple<T...>> {
+   static constexpr auto size = sizeof...(T);
+};
+
 void add_blob(std::string& payload, std::string_view blob);
 void add_separator(std::string& payload);
 
@@ -108,20 +115,27 @@ namespace detail {
 template <class Adapter>
 void deserialize(std::string_view const& data, Adapter adapter, system::error_code& ec)
 {
-   parser parser;
-   while (!parser.done()) {
-      auto const res = parser.consume(data, ec);
+   adapter.on_init();
+
+   parser p;
+   while (!p.done()) {
+      auto const res = p.consume(data, ec);
       if (ec)
          return;
 
-      BOOST_ASSERT(res.has_value());
+      if (!res) {
+         ec = error::incompatible_size; // Incomplete message.
+         return;
+      }
 
-      adapter(res.value(), ec);
+      adapter.on_node(res.value(), ec);
       if (ec)
          return;
    }
 
-   BOOST_ASSERT(parser.get_consumed() == std::size(data));
+   BOOST_ASSERT(p.get_consumed() == std::size(data));
+
+   adapter.on_done();
 }
 
 template <class Adapter>

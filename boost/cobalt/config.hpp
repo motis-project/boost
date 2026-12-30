@@ -10,6 +10,8 @@
 #ifndef BOOST_COBALT_CONFIG_HPP
 #define BOOST_COBALT_CONFIG_HPP
 
+#include <cstddef>
+
 #if defined(BOOST_ALL_DYN_LINK) || defined(BOOST_COBALT_DYN_LINK)
 #if defined(BOOST_COBALT_SOURCE)
 #define BOOST_COBALT_DECL BOOST_SYMBOL_EXPORT
@@ -32,7 +34,7 @@
 #define BOOST_COBALT_IO_DECL
 #endif
 
-#if _MSC_VER
+#if defined(BOOST_MSVC)
 #define BOOST_COBALT_MSVC_NOINLINE BOOST_NOINLINE
 #else
 #define BOOST_COBALT_MSVC_NOINLINE
@@ -44,7 +46,7 @@
 # include <boost/asio/any_io_executor.hpp>
 #endif
 
-#if defined(_MSC_VER)
+#if defined(BOOST_MSVC) && (BOOST_MSVC < 1950)
 // msvc doesn't correctly suspend for self-deletion, hence we must workaround here
 #define BOOST_COBALT_NO_SELF_DELETE 1
 #endif
@@ -90,6 +92,29 @@ namespace pmr = boost::container::pmr;
 namespace pmr = std::pmr;
 #endif
 
+// Thanks to @chriskohlhoff, asio/072ebfe83ba3869beff538b4152e784bd7814d6a
+
+#if defined(BOOST_MSVC) 
+    // Force 16-byte alignment as std::max_align_t is only 8-byte aligned on
+    // MSVC, but the compiler may emit aligned SSE stores into the storage.
+constexpr static std::size_t coroutine_align = 16;
+struct coroutine_align_t
+{
+    alignas (coroutine_align) int _; 
+};
+#else // defined(ASIO_MSVC) && !defined(__clang__)
+constexpr static std::size_t coroutine_align = alignof(std::max_align_t);
+using coroutine_align_t = std::max_align_t;
+#endif 
+
 }
+
+#if !defined(BOOST_COBALT_SOURCE) && !defined(BOOST_ALL_NO_LIB) && !defined(BOOST_COBALT_NO_LIB)
+#define BOOST_LIB_NAME boost_cobalt
+#if defined(BOOST_ALL_DYN_LINK) || defined(BOOST_COBALT_DYN_LINK)
+#define BOOST_DYN_LINK
+#endif
+#include <boost/config/auto_link.hpp>
+#endif
 
 #endif //BOOST_COBALT_CONFIG_HPP

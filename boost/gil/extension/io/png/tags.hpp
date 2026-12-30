@@ -410,7 +410,7 @@ struct png_info_base
     png_bitdepth::type           _bit_depth;
     /// The color space type.
     png_color_type::type         _color_type;
-    /// The interlace methos.
+    /// The interlace method.
     png_interlace_method::type   _interlace_method;
     /// The compression method.
     png_compression_method::type _compression_method;
@@ -678,7 +678,7 @@ struct image_read_settings< png_tag > : public image_read_settings_base
     /// Constructor
     /// \param top_left Top left coordinate for reading partial image.
     /// \param dim      Dimensions for reading partial image.
-    /// \param gamma    Screen gamma value.
+    /// \param screen_gamma Screen gamma value.
     image_read_settings( point_t const&         top_left
                        , point_t const&         dim
                        , const bool             apply_screen_gamma = false

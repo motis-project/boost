@@ -3,7 +3,7 @@
 # Distributed under the Boost Software License, Version 1.0.
 # See accompanying file LICENSE_1_0.txt or copy at https://www.boost.org/LICENSE_1_0.txt
 
-cmake_minimum_required(VERSION 3.5...3.16)
+cmake_minimum_required(VERSION 3.8...3.16)
 project(BoostLog VERSION "${BOOST_SUPERPROJECT_VERSION}" LANGUAGES CXX)
 
 include(CheckCXXSourceCompiles)
@@ -310,8 +310,6 @@ else()
 endif()
 
 if (CYGWIN)
-    # Boost.Interprocess does not compile on Cygwin: https://github.com/boostorg/interprocess/issues/242
-    set(BOOST_LOG_WITHOUT_IPC ON)
     list(APPEND boost_log_common_private_defines
         __USE_W32_SOCKETS
         _XOPEN_SOURCE=600

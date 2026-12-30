@@ -1,4 +1,4 @@
-/* Copyright (c) 2018-2024 Marcelo Zimbres Silva (mzimbres@gmail.com)
+/* Copyright (c) 2018-2025 Marcelo Zimbres Silva (mzimbres@gmail.com)
  *
  * Distributed under the Boost Software License, Version 1.0. (See
  * accompanying file LICENSE.txt)
@@ -9,9 +9,11 @@
 
 #include <boost/redis/adapter/result.hpp>
 #include <boost/redis/error.hpp>
+#include <boost/redis/resp3/flat_tree.hpp>
 #include <boost/redis/resp3/node.hpp>
 #include <boost/redis/resp3/serialization.hpp>
 #include <boost/redis/resp3/type.hpp>
+#include <boost/redis/response.hpp>
 
 #include <boost/assert.hpp>
 
@@ -111,6 +113,11 @@ struct from_bulk_impl {
    template <class String>
    static void apply(T& t, resp3::basic_node<String> const& node, system::error_code& ec)
    {
+      if (node.data_type == resp3::type::null) {
+         ec = redis::error::resp3_null;
+         return;
+      }
+
       converter<T>::apply(t, node, ec);
    }
 };
@@ -123,7 +130,9 @@ struct from_bulk_impl<std::optional<T>> {
       resp3::basic_node<String> const& node,
       system::error_code& ec)
    {
-      if (node.data_type != resp3::type::null) {
+      if (node.data_type == resp3::type::null) {
+        op.reset();
+      } else {
          op.emplace(T{});
          converter<T>::apply(op.value(), node, ec);
       }
@@ -147,8 +156,12 @@ public:
    explicit general_aggregate(Result* c = nullptr)
    : result_(c)
    { }
+
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(resp3::basic_node<String> const& nd, system::error_code&)
+   void on_node(resp3::basic_node<String> const& nd, system::error_code&)
    {
       BOOST_ASSERT_MSG(!!result_, "Unexpected null pointer");
       switch (nd.data_type) {
@@ -160,13 +173,108 @@ public:
             };
             break;
          default:
-            result_->value().push_back({
-               nd.data_type,
-               nd.aggregate_size,
-               nd.depth,
-               std::string{std::cbegin(nd.value), std::cend(nd.value)}
-            });
+            if (result_->has_value()) {
+               (**result_).push_back({
+                  nd.data_type,
+                  nd.aggregate_size,
+                  nd.depth,
+                  std::string{std::cbegin(nd.value), std::cend(nd.value)}
+               });
+            }
       }
+   }
+};
+
+template <>
+class general_aggregate<resp3::tree> {
+private:
+   resp3::tree* tree_ = nullptr;
+
+public:
+   explicit general_aggregate(resp3::tree* c = nullptr)
+   : tree_(c)
+   { }
+
+   void on_init() { }
+   void on_done() { }
+
+   template <class String>
+   void on_node(resp3::basic_node<String> const& nd, system::error_code&)
+   {
+      BOOST_ASSERT_MSG(!!tree_, "Unexpected null pointer");
+
+      resp3::node tmp;
+      tmp.data_type = nd.data_type;
+      tmp.aggregate_size = nd.aggregate_size;
+      tmp.depth = nd.depth;
+      tmp.value = std::string{std::cbegin(nd.value), std::cend(nd.value)};
+
+      tree_->push_back(std::move(tmp));
+   }
+};
+
+template <>
+class general_aggregate<generic_flat_response> {
+private:
+   generic_flat_response* tree_ = nullptr;
+
+public:
+   explicit general_aggregate(generic_flat_response* c = nullptr)
+   : tree_(c)
+   { }
+
+   void on_init()
+   {
+      if (tree_->has_value()) {
+         tree_->value().notify_init();
+      }
+   }
+   void on_done()
+   {
+      BOOST_ASSERT_MSG(!!tree_, "Unexpected null pointer");
+      if (tree_->has_value()) {
+         tree_->value().notify_done();
+      }
+   }
+
+   template <class String>
+   void on_node(resp3::basic_node<String> const& nd, system::error_code&)
+   {
+      BOOST_ASSERT_MSG(!!tree_, "Unexpected null pointer");
+      switch (nd.data_type) {
+         case resp3::type::blob_error:
+         case resp3::type::simple_error:
+            *tree_ = error{
+               nd.data_type,
+               std::string{std::cbegin(nd.value), std::cend(nd.value)}
+            };
+            break;
+         default:
+            if (tree_->has_value()) {
+               (**tree_).push(nd);
+            }
+      }
+   }
+};
+
+template <>
+class general_aggregate<resp3::flat_tree> {
+private:
+   resp3::flat_tree* tree_ = nullptr;
+
+public:
+   explicit general_aggregate(resp3::flat_tree* c = nullptr)
+   : tree_(c)
+   { }
+
+   void on_init() { tree_->notify_init(); }
+   void on_done() { tree_->notify_done(); }
+
+   template <class String>
+   void on_node(resp3::basic_node<String> const& nd, system::error_code&)
+   {
+      BOOST_ASSERT_MSG(!!tree_, "Unexpected null pointer");
+      tree_->push(nd);
    }
 };
 
@@ -180,8 +288,11 @@ public:
    : result_(t)
    { }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(resp3::basic_node<String> const& nd, system::error_code&)
+   void on_node(resp3::basic_node<String> const& nd, system::error_code&)
    {
       BOOST_ASSERT_MSG(!!result_, "Unexpected null pointer");
       switch (nd.data_type) {
@@ -206,8 +317,11 @@ class simple_impl {
 public:
    void on_value_available(Result&) { }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(Result& result, resp3::basic_node<String> const& node, system::error_code& ec)
+   void on_node(Result& result, resp3::basic_node<String> const& node, system::error_code& ec)
    {
       if (is_aggregate(node.data_type)) {
          ec = redis::error::expects_resp3_simple_type;
@@ -226,8 +340,11 @@ private:
 public:
    void on_value_available(Result& result) { hint_ = std::end(result); }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       if (is_aggregate(nd.data_type)) {
          if (nd.data_type != resp3::type::set)
@@ -242,7 +359,7 @@ public:
          return;
       }
 
-      typename Result::key_type obj;
+      typename Result::key_type obj{};
       boost_redis_from_bulk(obj, nd, ec);
       hint_ = result.insert(hint_, std::move(obj));
    }
@@ -257,8 +374,11 @@ private:
 public:
    void on_value_available(Result& result) { current_ = std::end(result); }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       if (is_aggregate(nd.data_type)) {
          if (element_multiplicity(nd.data_type) != 2)
@@ -274,11 +394,11 @@ public:
       }
 
       if (on_key_) {
-         typename Result::key_type obj;
+         typename Result::key_type obj{};
          boost_redis_from_bulk(obj, nd, ec);
          current_ = result.insert(current_, {std::move(obj), {}});
       } else {
-         typename Result::mapped_type obj;
+         typename Result::mapped_type obj{};
          boost_redis_from_bulk(obj, nd, ec);
          current_->second = std::move(obj);
       }
@@ -292,8 +412,11 @@ class vector_impl {
 public:
    void on_value_available(Result&) { }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       if (is_aggregate(nd.data_type)) {
          auto const m = element_multiplicity(nd.data_type);
@@ -306,6 +429,55 @@ public:
 };
 
 template <class Result>
+class vector_pair {
+private:
+   bool on_key_ = true;
+
+public:
+   void on_value_available(Result&) { }
+   void on_init() { }
+   void on_done() { }
+
+   template <class String>
+   void
+   on_node(
+      Result& res,
+      resp3::basic_node<String> const& nd,
+      system::error_code& ec)
+   {
+      if (is_aggregate(nd.data_type)) {
+         auto const m = element_multiplicity(nd.data_type);
+         if (m != 2u) {
+            ec = redis::error::expects_resp3_map;
+            return;
+         }
+
+         // The container is not required to be empty, so take the current size
+         // into account.
+         res.reserve(res.size() + m * nd.aggregate_size);
+         return;
+      }
+
+      BOOST_ASSERT(nd.aggregate_size == 1);
+
+      if (nd.depth < 1) {
+         ec = redis::error::expects_resp3_map;
+         return;
+      }
+
+      if (on_key_) {
+         res.push_back({});
+         boost_redis_from_bulk(res.back().first, nd, ec);
+      } else {
+         boost_redis_from_bulk(res.back().second, nd, ec);
+      }
+
+      on_key_ = !on_key_;
+   }
+};
+
+
+template <class Result>
 class array_impl {
 private:
    int i_ = -1;
@@ -313,8 +485,11 @@ private:
 public:
    void on_value_available(Result&) { }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       if (is_aggregate(nd.data_type)) {
          if (i_ != -1) {
@@ -344,8 +519,11 @@ template <class Result>
 struct list_impl {
    void on_value_available(Result&) { }
 
+   void on_init() { }
+   void on_done() { }
+
    template <class String>
-   void operator()(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(Result& result, resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       if (!is_aggregate(nd.data_type)) {
          BOOST_ASSERT(nd.aggregate_size == 1);
@@ -412,6 +590,11 @@ struct impl_map<std::vector<T, Allocator>> {
    using type = vector_impl<std::vector<T, Allocator>>;
 };
 
+template <class T, class U, class Allocator>
+struct impl_map<std::vector<std::pair<T, U>, Allocator>> {
+   using type = vector_pair<std::vector<std::pair<T, U>, Allocator>>;
+};
+
 template <class T, std::size_t N>
 struct impl_map<std::array<T, N>> {
    using type = array_impl<std::array<T, N>>;
@@ -463,13 +646,15 @@ public:
    : result_(t)
    {
       if (result_) {
-         result_->value() = T{};
          impl_.on_value_available(result_->value());
       }
    }
 
+   void on_init() { impl_.on_init(); }
+   void on_done() { impl_.on_done(); }
+
    template <class String>
-   void operator()(resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       BOOST_ASSERT_MSG(!!result_, "Unexpected null pointer");
 
@@ -480,7 +665,7 @@ public:
          return;
 
       BOOST_ASSERT(result_);
-      impl_(result_->value(), nd, ec);
+      impl_.on_node(result_->value(), nd, ec);
    }
 };
 
@@ -514,8 +699,11 @@ public:
    : result_(o)
    { }
 
+   void on_init() { impl_.on_init(); }
+   void on_done() { impl_.on_done(); }
+
    template <class String>
-   void operator()(resp3::basic_node<String> const& nd, system::error_code& ec)
+   void on_node(resp3::basic_node<String> const& nd, system::error_code& ec)
    {
       BOOST_ASSERT_MSG(!!result_, "Unexpected null pointer");
 
@@ -533,7 +721,7 @@ public:
          impl_.on_value_available(result_->value().value());
       }
 
-      impl_(result_->value().value(), nd, ec);
+      impl_.on_node(result_->value().value(), nd, ec);
    }
 };
 

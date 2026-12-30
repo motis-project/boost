@@ -27,30 +27,70 @@
 #include <boost/interprocess/detail/workaround.hpp>
 #include <boost/cstdint.hpp>
 
-#if !defined(_AIX)
-#define BOOST_INTERPROCESS_DETAIL_PPC_ASM_LABEL(label) label ":\n\t"
-#define BOOST_INTERPROCESS_DETAIL_PPC_ASM_JUMP(insn, label, offset) insn " " label "\n\t"
-#else
-#define BOOST_INTERPROCESS_DETAIL_PPC_ASM_LABEL(label)
-#define BOOST_INTERPROCESS_DETAIL_PPC_ASM_JUMP(insn, label, offset) insn " $" offset "\n\t"
-#endif
 
 namespace boost{
 namespace interprocess{
 namespace ipcdetail{
 
-//! Atomically increment an boost::uint32_t by 1
+//! Atomically add "val" to an boost::uint32_t
 //! "mem": pointer to the object
+//! "val": value to add
 //! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem);
+//!
+//! The addition is modulo 2^32, so subtracting is adding the two's complement
+//! and no overflow check is performed
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32(volatile boost::uint32_t *mem, boost::uint32_t val);
+
+//! Same as atomic_add32, but with relaxed semantics: only the addition itself
+//! is atomic, nothing is ordered around it. Enough when the value is a plain
+//! count that publishes nothing, like taking a new reference to an object that
+//! the caller already owns a reference to.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32_relaxed(volatile boost::uint32_t *mem, boost::uint32_t val);
+
+//! Same as atomic_add32, but with release semantics: everything done before it
+//! is visible to whoever acquires the value afterwards. This is what handing
+//! work over needs, like posting to a semaphore.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32_release(volatile boost::uint32_t *mem, boost::uint32_t val);
+
+//! Atomically subtract "val" from an boost::uint32_t
+//! "mem": pointer to the atomic value
+//! "val": value to subtract
+//! Returns the old value pointed to by mem
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32(volatile boost::uint32_t *mem, boost::uint32_t val);
+
+//! Same as atomic_sub32, but with relaxed semantics: only the subtraction
+//! itself is atomic, nothing is ordered around it.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32_relaxed(volatile boost::uint32_t *mem, boost::uint32_t val);
+
+//! Same as atomic_sub32, but with release semantics: everything done before it
+//! is visible to whoever acquires the value afterwards. This is what dropping
+//! a reference needs, so that the thread destroying the object sees all the
+//! work of the threads that released their references before.
+//!
+//! Note that a reference count also needs the destroying thread to acquire
+//! what the others released. As this header has no standalone fence, the last
+//! subtraction, the one that sees a previous value of 1, must be followed by an
+//! acquire operation on the same variable, or use atomic_sub32 instead.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32_release(volatile boost::uint32_t *mem, boost::uint32_t val);
 
 //! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem);
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32(volatile boost::uint32_t *mem);
+
+//! Atomically read an boost::uint32_t from memory with acquire semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32_acquire(volatile boost::uint32_t *mem);
+
+//! Atomically read an boost::uint32_t from memory with relaxed semantics.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32_relaxed(volatile boost::uint32_t *mem);
 
 //! Atomically set an boost::uint32_t in memory
 //! "mem": pointer to the object
 //! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val);
+BOOST_INTERPROCESS_FORCEINLINE void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val);
+
+//! Atomically set an boost::uint32_t in memory with release semantics
+//! "mem": pointer to the object
+//! "param": val value that the object will assume
+BOOST_INTERPROCESS_FORCEINLINE void atomic_write32_release(volatile boost::uint32_t *mem, boost::uint32_t val);
 
 //! Compare an boost::uint32_t's value with "cmp".
 //! If they are the same swap the value with "with"
@@ -58,8 +98,44 @@ inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val);
 //! "with": what to swap it with
 //! "cmp": the value to compare it to
 //! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
+//!
+//! This is a strong compare and swap
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32
    (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp);
+
+//! Same as atomic_cas32, but the operation is ordered with acquire semantics
+//! when the swap succeeds. The failure case is only guaranteed to be relaxed
+//! and callers must not rely on any ordering there.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_acquire
+   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp);
+
+//! Same as atomic_cas32, but the operation is ordered with release semantics
+//! when the swap succeeds. A failed compare is only guaranteed to be relaxed
+//! and callers must not rely on any ordering there.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_release
+   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp);
+
+//! Same as atomic_cas32, but the operation is ordered with acquire and release
+//! semantics when the swap succeeds and, unlike the other variants, with
+//! acquire semantics when it fails. This is the variant for protocols where
+//! both outcomes consume a value published by another thread (like inheriting
+//! the ownership of a mutex), so even a failed compare has to be ordered.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_acq_rel
+   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp);
+
+//! Unconditionally swap "with" into memory, whatever the memory holds, with
+//! acquire semantics. Returns the old value of *mem.
+//! "mem": pointer to the value
+//! "with": what to swap in
+//!
+//! This is the operation a lock word wants: where a compare and swap declines
+//! to write when the comparison fails, an exchange writes the same value that
+//! is already there, which for a word that only ever holds "free" or "taken"
+//! is not observable. It leaves the compiler a free choice of register, while
+//! a compare and swap pins the comparand (EAX on x86), which costs at call
+//! sites inlined into large functions.
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_xchg32_acquire
+   (volatile boost::uint32_t *mem, boost::uint32_t with);
 
 }  //namespace ipcdetail{
 }  //namespace interprocess{
@@ -69,52 +145,202 @@ inline boost::uint32_t atomic_cas32
 
 #include <boost/interprocess/detail/win32_api.hpp>
 
-#if defined( _MSC_VER )
-   extern "C" void _ReadWriteBarrier(void);
-   #pragma intrinsic(_ReadWriteBarrier)
-
-#define BOOST_INTERPROCESS_READ_WRITE_BARRIER \
-            BOOST_INTERPROCESS_DISABLE_DEPRECATED_WARNING \
-            _ReadWriteBarrier() \
-            BOOST_INTERPROCESS_RESTORE_WARNING
-
-#elif defined(__GNUC__)
-   #if (__GNUC__ * 10000 + __GNUC_MINOR__ * 100 + __GNUC_PATCHLEVEL__) > 40100
-      #define BOOST_INTERPROCESS_READ_WRITE_BARRIER __sync_synchronize()
+//All the operations of this header are sequentially consistent. atomic_read32
+//and atomic_write32 are implemented with one of these two mappings:
+//
+// - BOOST_INTERPROCESS_ATOMIC_LOAD32 / BOOST_INTERPROCESS_ATOMIC_STORE32, a
+//   load-acquire/store-release pair. On ARMv8 this pair is sequentially
+//   consistent (a load-acquire can't be reordered before a previous
+//   store-release), so no explicit barrier is needed.
+//
+// - A plain load followed by BOOST_INTERPROCESS_READ_BARRIER, combined with
+//   the full barrier interlocked exchange of atomic_write32. The full barrier
+//   of the store is what makes the plain load sequentially consistent.
+//
+//Note that atomic_read32 must NOT be implemented with an interlocked
+//(read-modify-write) operation, as it's also used on read-only mapped regions.
+#if defined(__ATOMIC_SEQ_CST)
+   //Clang (clang-cl included) and GCC 4.7 and later: the compiler emits the
+   //optimal load/store for the target and the requested memory order
+   #define BOOST_INTERPROCESS_ATOMIC_LOAD32(mem)           __atomic_load_n((mem), __ATOMIC_SEQ_CST)
+   #define BOOST_INTERPROCESS_ATOMIC_LOAD32_ACQ(mem)       __atomic_load_n((mem), __ATOMIC_ACQUIRE)
+   #define BOOST_INTERPROCESS_ATOMIC_STORE32(mem, val)     __atomic_store_n((mem), (val), __ATOMIC_SEQ_CST)
+   #define BOOST_INTERPROCESS_ATOMIC_STORE32_REL(mem, val) __atomic_store_n((mem), (val), __ATOMIC_RELEASE)
+#elif defined( _MSC_VER )
+   #if defined(_M_ARM64EC) || defined(_M_ARM64)
+      //ARMv8 has load-acquire/store-release instructions, so no explicit
+      //barrier and no interlocked operation are needed. As the pair is also
+      //sequentially consistent, the same instruction serves both orders.
+      #include <intrin.h>
+      #define BOOST_INTERPROCESS_ATOMIC_LOAD32(mem) \
+                  (boost::uint32_t)__ldar32(reinterpret_cast<unsigned __int32 volatile *>(mem))
+      #define BOOST_INTERPROCESS_ATOMIC_STORE32(mem, val) \
+                  __stlr32(reinterpret_cast<unsigned __int32 volatile *>(mem), (unsigned __int32)(val))
+      #define BOOST_INTERPROCESS_ATOMIC_LOAD32_ACQ(mem)       BOOST_INTERPROCESS_ATOMIC_LOAD32(mem)
+      #define BOOST_INTERPROCESS_ATOMIC_STORE32_REL(mem, val) BOOST_INTERPROCESS_ATOMIC_STORE32(mem, val)
+   #elif defined(_M_ARM)
+      //ARMv7 is weakly ordered and has no load-acquire/store-release
+      //instructions, so real hardware barriers are required
+      #include <intrin.h>
+      #define BOOST_INTERPROCESS_READ_BARRIER  __dmb(_ARM_BARRIER_ISH)
+      #define BOOST_INTERPROCESS_WRITE_BARRIER __dmb(_ARM_BARRIER_ISH)
    #else
-      #define BOOST_INTERPROCESS_READ_WRITE_BARRIER __asm__ __volatile__("" : : : "memory")
+      //x86/x64 never reorders a load with the loads and stores that follow it,
+      //nor a store with the loads and stores that precede it, so only the
+      //compiler must be kept in place.
+      extern "C" void _ReadWriteBarrier(void);
+      #pragma intrinsic(_ReadWriteBarrier)
+
+      #define BOOST_INTERPROCESS_READ_BARRIER \
+                  BOOST_INTERPROCESS_DISABLE_DEPRECATED_WARNING \
+                  _ReadWriteBarrier() \
+                  BOOST_INTERPROCESS_RESTORE_WARNING
+      #define BOOST_INTERPROCESS_WRITE_BARRIER BOOST_INTERPROCESS_READ_BARRIER
    #endif
+#elif defined(__GNUC__)
+   //GCC 4.1 to 4.6, only the legacy __sync builtins are available
+   #define BOOST_INTERPROCESS_READ_BARRIER  __sync_synchronize()
+   #define BOOST_INTERPROCESS_WRITE_BARRIER __sync_synchronize()
+#else
+#  error "Unsupported Compiler for Window"
 #endif
 
 namespace boost{
 namespace interprocess{
 namespace ipcdetail{
 
-//! Atomically decrement an boost::uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return (boost::uint32_t)winapi::interlocked_decrement(reinterpret_cast<volatile long*>(mem)) + 1;  }
-
-//! Atomically increment an apr_uint32_t by 1
+//! Atomically add "val" to an boost::uint32_t
 //! "mem": pointer to the object
+//! "val": value to add
 //! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return (boost::uint32_t)winapi::interlocked_increment(reinterpret_cast<volatile long*>(mem))-1;  }
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32(volatile boost::uint32_t *mem, boost::uint32_t val)
+{  return (boost::uint32_t)winapi::interlocked_exchange_add(reinterpret_cast<volatile long*>(mem), (long)val);  }
+
+//! Same as atomic_add32, but with relaxed semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32_relaxed(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELAXED)
+   return __atomic_fetch_add(mem, val, __ATOMIC_RELAXED);
+   #elif defined(_M_ARM64EC) || defined(_M_ARM64) || defined(_M_ARM)
+   //ARM has unordered interlocked operations, cheaper than the full barrier
+   //ones used by atomic_add32
+   return (boost::uint32_t)_InterlockedExchangeAdd_nf(reinterpret_cast<volatile long*>(mem), (long)val);
+   #else
+   //x86/x64 has no weaker atomic read-modify-write instruction, LOCK XADD is
+   //always a full barrier
+   return atomic_add32(mem, val);
+   #endif
+}
+
+//! Same as atomic_add32, but with release semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32_release(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELEASE)
+   return __atomic_fetch_add(mem, val, __ATOMIC_RELEASE);
+   #elif defined(_M_ARM64EC) || defined(_M_ARM64) || defined(_M_ARM)
+   return (boost::uint32_t)_InterlockedExchangeAdd_rel(reinterpret_cast<volatile long*>(mem), (long)val);
+   #else
+   return atomic_add32(mem, val);
+   #endif
+}
+
+//! Atomically subtract "val" from an boost::uint32_t
+//! "mem": pointer to the atomic value
+//! "val": value to subtract
+//! Returns the old value pointed to by mem
+//!
+//! Subtracting is adding the two's complement, the operation is modulo 2^32
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32(volatile boost::uint32_t *mem, boost::uint32_t val)
+{  return atomic_add32(mem, boost::uint32_t(0u) - val);  }
+
+//! Same as atomic_sub32, but with relaxed semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32_relaxed(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELAXED)
+   return __atomic_fetch_sub(mem, val, __ATOMIC_RELAXED);
+   #else
+   return atomic_add32_relaxed(mem, boost::uint32_t(0u) - val);
+   #endif
+}
+
+//! Same as atomic_sub32, but with release semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32_release(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELEASE)
+   return __atomic_fetch_sub(mem, val, __ATOMIC_RELEASE);
+   #else
+   return atomic_add32_release(mem, boost::uint32_t(0u) - val);
+   #endif
+}
 
 //! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
 {
-    const boost::uint32_t val = *mem;
-    BOOST_INTERPROCESS_READ_WRITE_BARRIER;
-    return val;
+   #if defined(BOOST_INTERPROCESS_ATOMIC_LOAD32)
+   return BOOST_INTERPROCESS_ATOMIC_LOAD32(mem);
+   #else
+   const boost::uint32_t val = *mem;
+   BOOST_INTERPROCESS_READ_BARRIER;
+   return val;
+   #endif
+}
+
+//! Atomically read an boost::uint32_t from memory with acquire semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32_acquire(volatile boost::uint32_t *mem)
+{
+   #if defined(BOOST_INTERPROCESS_ATOMIC_LOAD32_ACQ)
+   return BOOST_INTERPROCESS_ATOMIC_LOAD32_ACQ(mem);
+   #else
+   const boost::uint32_t val = *mem;
+   BOOST_INTERPROCESS_READ_BARRIER;
+   return val;
+   #endif
+}
+
+//! Same as atomic_read32, but with relaxed semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32_relaxed(volatile boost::uint32_t *mem)
+{
+   #if defined(__ATOMIC_RELAXED)
+   //Clang (clang-cl included) and GCC: the same plain load instruction a
+   //volatile read would give, but one that participates in the memory model,
+   //so ThreadSanitizer does not flag it as racing other threads' writes
+   return __atomic_load_n(mem, __ATOMIC_RELAXED);
+   #elif defined(_M_ARM64EC) || defined(_M_ARM64) || defined(_M_ARM)
+   //A plain 32 bit load the compiler cannot tear or widen and, unlike a
+   //volatile read under /volatile:ms, one that carries no barrier
+   return (boost::uint32_t)__iso_volatile_load32(reinterpret_cast<const volatile __int32*>(mem));
+   #else
+   //x86/x64: an aligned volatile load is a single MOV, and a relaxed load
+   //needs no barrier, not even a compiler-only one: the value is a hint
+   //that only a later acquire operation may act on
+   return *mem;
+   #endif
 }
 
 //! Atomically set an boost::uint32_t in memory
 //! "mem": pointer to the object
 //! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  winapi::interlocked_exchange(reinterpret_cast<volatile long*>(mem), (long)val);  }
+BOOST_INTERPROCESS_FORCEINLINE void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(BOOST_INTERPROCESS_ATOMIC_STORE32)
+   BOOST_INTERPROCESS_ATOMIC_STORE32(mem, val);
+   #else
+   winapi::interlocked_exchange(reinterpret_cast<volatile long*>(mem), (long)val);
+   #endif
+}
+
+//! Atomically set an boost::uint32_t in memory with release semantics
+//! "mem": pointer to the object
+//! "param": val value that the object will assume
+BOOST_INTERPROCESS_FORCEINLINE void atomic_write32_release(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(BOOST_INTERPROCESS_ATOMIC_STORE32_REL)
+   BOOST_INTERPROCESS_ATOMIC_STORE32_REL(mem, val);
+   #else
+   BOOST_INTERPROCESS_WRITE_BARRIER;
+   *mem = val;
+   #endif
+}
 
 //! Compare an boost::uint32_t's value with "cmp".
 //! If they are the same swap the value with "with"
@@ -122,423 +348,104 @@ inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
 //! "with": what to swap it with
 //! "cmp": the value to compare it to
 //! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32
    (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
 {  return (boost::uint32_t)winapi::interlocked_compare_exchange(reinterpret_cast<volatile long*>(mem), (long)with, (long)cmp);  }
 
-}  //namespace ipcdetail{
-}  //namespace interprocess{
-}  //namespace boost{
-
-#elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)) && !defined(_CRAYC)
-
-namespace boost {
-namespace interprocess {
-namespace ipcdetail{
-
-//! Compare an boost::uint32_t's value with "cmp".
-//! If they are the same swap the value with "with"
-//! "mem": pointer to the value
-//! "with" what to swap it with
-//! "cmp": the value to compare it to
-//! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
+//! Same as atomic_cas32, but with acquire semantics for the success case
+//! and relaxed semantics for the failure case
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_acquire
    (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
 {
-   boost::uint32_t prev = cmp;
-   // This version by Mans Rullgard of Pathscale
-   __asm__ __volatile__ ( "lock\n\t"
-                          "cmpxchg %2,%0"
-                        : "+m"(*mem), "+a"(prev)
-                        : "r"(with)
-                        : "cc");
-
-   return prev;
+   #if defined(__ATOMIC_ACQUIRE)
+   //On failure "cmp" receives the current value and on success it is left
+   //untouched, already holding the old value, so it is the old value in both
+   //cases, just like the value returned by atomic_cas32.
+   //A failed compare and swap performs no store, so nothing has to be ordered
+   //in that case and the cheapest failure order is used
+   //The "false" argument requests a strong compare and swap, which this
+   //interface requires: see the note in the declaration of atomic_cas32
+   __atomic_compare_exchange_n(mem, &cmp, with, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+   return cmp;
+   #elif defined(_M_ARM64EC) || defined(_M_ARM64) || defined(_M_ARM)
+   //ARM has acquire/release interlocked operations, cheaper than the full
+   //barrier ones used by atomic_cas32. This intrinsic takes a single memory
+   //order, so it also orders the failure case: stronger than promised, which
+   //callers must not depend on
+   return (boost::uint32_t)_InterlockedCompareExchange_acq
+      (reinterpret_cast<volatile long*>(mem), (long)with, (long)cmp);
+   #else
+   //x86/x64 has no weaker atomic read-modify-write instruction, LOCK CMPXCHG
+   //is always a full barrier
+   return atomic_cas32(mem, with, cmp);
+   #endif
 }
 
-//! Atomically add 'val' to an boost::uint32_t
-//! "mem": pointer to the object
-//! "val": amount to add
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_add32
-   (volatile boost::uint32_t *mem, boost::uint32_t val)
-{
-   // int r = *pw;
-   // *mem += val;
-   // return r;
-   boost::uint32_t r;
-
-   asm volatile
-   (
-      "lock\n\t"
-      "xadd %1, %0":
-      "+m"( *mem ), "=r"( r ): // outputs (%0, %1)
-      "1"( val ): // inputs (%2 == %1)
-      "memory", "cc" // clobbers
-   );
-
-   return r;
-}
-
-//! Atomically increment an apr_uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, 1);  }
-
-//! Atomically decrement an boost::uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, (boost::uint32_t)-1);  }
-
-//! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{
-   const boost::uint32_t val = *mem;
-   __asm__ __volatile__ ( "" ::: "memory" );
-   return val;
-}
-
-//! Atomically set an boost::uint32_t in memory
-//! "mem": pointer to the object
-//! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{
-   __asm__ __volatile__
-   (
-      "xchgl %0, %1"
-      : "+r" (val), "+m" (*mem)
-      :: "memory"
-   );
-}
-
-}  //namespace ipcdetail{
-}  //namespace interprocess{
-}  //namespace boost{
-
-#elif defined(__GNUC__) && (defined(__PPC__) || defined(__ppc__))
-
-namespace boost {
-namespace interprocess {
-namespace ipcdetail{
-
-//! Atomically add 'val' to an boost::uint32_t
-//! "mem": pointer to the object
-//! "val": amount to add
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_add32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{
-   boost::uint32_t prev, temp;
-
-   asm volatile
-     (
-         BOOST_INTERPROCESS_DETAIL_PPC_ASM_LABEL("1")
-         "lwarx  %0,0,%2\n\t"
-         "add    %1,%0,%3\n\t"
-         "stwcx. %1,0,%2\n\t"
-         BOOST_INTERPROCESS_DETAIL_PPC_ASM_JUMP("bne-", "1b", "-12")
-         : "=&r" (prev), "=&r" (temp)
-         : "b" (mem), "r" (val)
-         : "cc", "memory"
-      );
-   return prev;
-}
-
-//! Compare an boost::uint32_t's value with "cmp".
-//! If they are the same swap the value with "with"
+//! Atomically swap "with" into memory with acquire semantics
 //! "mem": pointer to the value
-//! "with" what to swap it with
-//! "cmp": the value to compare it to
+//! "with": what to swap in
 //! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_xchg32_acquire
+   (volatile boost::uint32_t *mem, boost::uint32_t with)
+{
+   #if defined(__ATOMIC_ACQUIRE)
+   return __atomic_exchange_n(mem, with, __ATOMIC_ACQUIRE);
+   #elif defined(_M_ARM64EC) || defined(_M_ARM64) || defined(_M_ARM)
+   //ARM has acquire/release interlocked operations, cheaper than the full
+   //barrier ones
+   return (boost::uint32_t)_InterlockedExchange_acq
+      (reinterpret_cast<volatile long*>(mem), (long)with);
+   #else
+   //x86/x64: XCHG with a memory operand is locked implicitly and is always a
+   //full barrier, so there is no weaker form to ask for
+   return (boost::uint32_t)winapi::interlocked_exchange
+      (reinterpret_cast<volatile long*>(mem), (long)with);
+   #endif
+}
+
+//! Same as atomic_cas32, but with release semantics with the success case
+//! and relaxed semantics for the failure case
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_release
    (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
 {
-   boost::uint32_t prev;
-
-   asm volatile
-     (
-         BOOST_INTERPROCESS_DETAIL_PPC_ASM_LABEL("1")
-         "lwarx  %0,0,%1\n\t"
-         "cmpw   %0,%3\n\t"
-         BOOST_INTERPROCESS_DETAIL_PPC_ASM_JUMP("bne-", "2f", "+12")
-         "stwcx. %2,0,%1\n\t"
-         BOOST_INTERPROCESS_DETAIL_PPC_ASM_JUMP("bne-", "1b", "-16")
-         BOOST_INTERPROCESS_DETAIL_PPC_ASM_LABEL("2")
-         : "=&r"(prev)
-	 : "b" (mem), "r" (with), "r" (cmp)
-	 : "cc", "memory"
-      );
-   return prev;
+   #if defined(__ATOMIC_RELEASE)
+   //A failed compare and swap performs no store, so its memory order can't be
+   //release: relaxed is the strongest order allowed for the failure case
+   //The "false" argument requests a strong compare and swap, which this
+   //interface requires: see the note in the declaration of atomic_cas32
+   __atomic_compare_exchange_n(mem, &cmp, with, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+   return cmp;
+   #elif defined(_M_ARM64EC) || defined(_M_ARM64) || defined(_M_ARM)
+   return (boost::uint32_t)_InterlockedCompareExchange_rel
+      (reinterpret_cast<volatile long*>(mem), (long)with, (long)cmp);
+   #else
+   return atomic_cas32(mem, with, cmp);
+   #endif
 }
 
-//! Atomically increment an apr_uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, 1);  }
-
-//! Atomically decrement an boost::uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, boost::uint32_t(-1u));  }
-
-//! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{
-   const boost::uint32_t val = *mem;
-   __asm__ __volatile__ ( "" ::: "memory" );
-   return val;
-}
-
-//! Atomically set an boost::uint32_t in memory
-//! "mem": pointer to the object
-//! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  *mem = val; }
-
-}  //namespace ipcdetail{
-}  //namespace interprocess{
-}  //namespace boost{
-
-#elif (defined(sun) || defined(__sun))
-
-#include <atomic.h>
-
-namespace boost{
-namespace interprocess{
-namespace ipcdetail{
-
-//! Atomically add 'val' to an boost::uint32_t
-//! "mem": pointer to the object
-//! "val": amount to add
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_add32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{   return atomic_add_32_nv(reinterpret_cast<volatile ::uint32_t*>(mem), (int32_t)val) - val;   }
-
-//! Compare an boost::uint32_t's value with "cmp".
-//! If they are the same swap the value with "with"
-//! "mem": pointer to the value
-//! "with" what to swap it with
-//! "cmp": the value to compare it to
-//! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
-   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
-{  return atomic_cas_32(reinterpret_cast<volatile ::uint32_t*>(mem), cmp, with);  }
-
-//! Atomically increment an apr_uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return atomic_add_32_nv(reinterpret_cast<volatile ::uint32_t*>(mem), 1) - 1; }
-
-//! Atomically decrement an boost::uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return atomic_add_32_nv(reinterpret_cast<volatile ::uint32_t*>(mem), (boost::uint32_t)-1) + 1; }
-
-//! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{  return *mem;   }
-
-//! Atomically set an boost::uint32_t in memory
-//! "mem": pointer to the object
-//! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  *mem = val; }
-
-}  //namespace ipcdetail{
-}  //namespace interprocess{
-}  //namespace boost{
-
-#elif defined(__osf__) && defined(__DECCXX)
-
-#include <machine/builtins.h>
-#include <c_asm.h>
-
-namespace boost{
-namespace interprocess{
-namespace ipcdetail{
-
-//! Atomically decrement a uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-//! Acquire, memory barrier after decrement.
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  boost::uint32_t old_val = __ATOMIC_DECREMENT_LONG(mem); __MB(); return old_val; }
-
-//! Atomically increment a uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-//! Release, memory barrier before increment.
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  __MB(); return __ATOMIC_INCREMENT_LONG(mem); }
-
-// Rational for the implementation of the atomic read and write functions.
-//
-// 1. The Alpha Architecture Handbook requires that access to a byte,
-// an aligned word, an aligned longword, or an aligned quadword is
-// atomic. (See 'Alpha Architecture Handbook', version 4, chapter 5.2.2.)
-//
-// 2. The CXX User's Guide states that volatile quantities are accessed
-// with single assembler instructions, and that a compilation error
-// occurs when declaring a quantity as volatile which is not properly
-// aligned.
-
-//! Atomically read an boost::uint32_t from memory
-//! Acquire, memory barrier after load.
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{  boost::uint32_t old_val = *mem; __MB(); return old_val;  }
-
-//! Atomically set an boost::uint32_t in memory
-//! "mem": pointer to the object
-//! "param": val value that the object will assume
-//! Release, memory barrier before store.
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  __MB(); *mem = val; }
-
-//! Compare an boost::uint32_t's value with "cmp".
-//! If they are the same swap the value with "with"
-//! "mem": pointer to the value
-//! "with" what to swap it with
-//! "cmp": the value to compare it to
-//! Returns the old value of *mem
-//! Memory barrier between load and store.
-inline boost::uint32_t atomic_cas32(
-  volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
-{
-  // Note:
-  //
-  // Branch prediction prefers backward branches, and the Alpha Architecture
-  // Handbook explicitely states that the loop should not be implemented like
-  // it is below. (See chapter 4.2.5.) Therefore the code should probably look
-  // like this:
-  //
-  // return asm(
-  //   "10: ldl_l %v0,(%a0) ;"
-  //   "    cmpeq %v0,%a2,%t0 ;"
-  //   "    beq %t0,20f ;"
-  //   "    mb ;"
-  //   "    mov %a1,%t0 ;"
-  //   "    stl_c %t0,(%a0) ;"
-  //   "    beq %t0,30f ;"
-  //   "20: ret ;"
-  //   "30: br 10b;",
-  //   mem, with, cmp);
-  //
-  // But as the compiler always transforms this into the form where a backward
-  // branch is taken on failure, we can as well implement it in the straight
-  // forward form, as this is what it will end up in anyway.
-
-  return asm(
-    "10: ldl_l %v0,(%a0) ;"    // load prev value from mem and lock mem
-    "    cmpeq %v0,%a2,%t0 ;"  // compare with given value
-    "    beq %t0,20f ;"        // if not equal, we're done
-    "    mb ;"                 // memory barrier
-    "    mov %a1,%t0 ;"        // load new value into scratch register
-    "    stl_c %t0,(%a0) ;"    // store new value to locked mem (overwriting scratch)
-    "    beq %t0,10b ;"        // store failed because lock has been stolen, retry
-    "20: ",
-    mem, with, cmp);
-}
-
-}  //namespace ipcdetail{
-}  //namespace interprocess{
-}  //namespace boost{
-
-#elif defined(__IBMCPP__) && (__IBMCPP__ >= 800) && defined(_AIX)
-
-#include <builtins.h>
-
-namespace boost {
-namespace interprocess {
-namespace ipcdetail{
-
-//first define boost::uint32_t versions of __lwarx and __stwcx to avoid poluting
-//all the functions with casts
-
-//! From XLC documenation :
-//! This function can be used with a subsequent stwcxu call to implement a
-//! read-modify-write on a specified memory location. The two functions work
-//! together to ensure that if the store is successfully performed, no other
-//! processor or mechanism can modify the target doubleword between the time
-//! lwarxu function is executed and the time the stwcxu functio ncompletes.
-//! "mem" : pointer to the object
-//! Returns the value at pointed to by mem
-inline boost::uint32_t lwarxu(volatile boost::uint32_t *mem)
-{
-   return static_cast<boost::uint32_t>(__lwarx(reinterpret_cast<volatile int*>(mem)));
-}
-
-//! "mem" : pointer to the object
-//! "val" : the value to store
-//! Returns true if the update of mem is successful and false if it is
-//!unsuccessful
-inline bool stwcxu(volatile boost::uint32_t* mem, boost::uint32_t val)
-{
-   return (__stwcx(reinterpret_cast<volatile int*>(mem), static_cast<int>(val)) != 0);
-}
-
-//! "mem": pointer to the object
-//! "val": amount to add
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_add32
-   (volatile boost::uint32_t *mem, boost::uint32_t val)
-{
-   boost::uint32_t oldValue;
-   do
-   {
-      oldValue = lwarxu(mem);
-   }while (!stwcxu(mem, oldValue+val));
-   return oldValue;
-}
-
-//! Atomically increment an apr_uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, 1);  }
-
-//! Atomically decrement an boost::uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, (boost::uint32_t)-1);   }
-
-//! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{  return *mem;   }
-
-//! Compare an boost::uint32_t's value with "cmp".
-//! If they are the same swap the value with "with"
-//! "mem": pointer to the value
-//! "with" what to swap it with
-//! "cmp": the value to compare it to
-//! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
+//! Same as atomic_cas32, but with acquire-release semantics on success and
+//! acquire semantics on failure
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_acq_rel
    (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
 {
-   boost::uint32_t oldValue;
-   boost::uint32_t valueToStore;
-   do
-   {
-      oldValue = lwarxu(mem);
-   } while (!stwcxu(mem, (oldValue == with) ? cmp : oldValue));
-
-   return oldValue;
+   #if defined(__ATOMIC_ACQ_REL)
+   //Acquire is the strongest order allowed for the failure case, as a failed
+   //compare and swap performs no store.
+   //The "false" argument requests a strong compare and swap, which this
+   //interface requires: see the note in the declaration of atomic_cas32
+   __atomic_compare_exchange_n(mem, &cmp, with, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+   return cmp;
+   #else
+   //There is no acquire-release interlocked intrinsic (ARM Windows only
+   //offers _acq/_rel/_nf), so the full barrier operation used by
+   //atomic_cas32 is the closest available
+   return atomic_cas32(mem, with, cmp);
+   #endif
 }
 
-//! Atomically set an boost::uint32_t in memory
-//! "mem": pointer to the object
-//! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  *mem = val; }
-
-}  //namespace ipcdetail
-}  //namespace interprocess
-}  //namespace boost
+}  //namespace ipcdetail{
+}  //namespace interprocess{
+}  //namespace boost{
 
 #elif defined(__GNUC__) && ( __GNUC__ * 100 + __GNUC_MINOR__ >= 401 )
 
@@ -546,29 +453,59 @@ namespace boost {
 namespace interprocess {
 namespace ipcdetail{
 
-//! Atomically add 'val' to an boost::uint32_t
+//! Atomically add "val" to an boost::uint32_t
 //! "mem": pointer to the object
-//! "val": amount to add
+//! "val": value to add
 //! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_add32
-   (volatile boost::uint32_t *mem, boost::uint32_t val)
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32(volatile boost::uint32_t *mem, boost::uint32_t val)
 {  return __sync_fetch_and_add(const_cast<boost::uint32_t *>(mem), val);   }
 
-//! Atomically increment an apr_uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, 1);  }
-
-//! Atomically decrement an boost::uint32_t by 1
+//! Atomically subtract "val" from an boost::uint32_t
 //! "mem": pointer to the atomic value
+//! "val": value to subtract
 //! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return atomic_add32(mem, (boost::uint32_t)-1);   }
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32(volatile boost::uint32_t *mem, boost::uint32_t val)
+{  return __sync_fetch_and_sub(const_cast<boost::uint32_t *>(mem), val);   }
 
-//! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{  boost::uint32_t old_val = *mem; __sync_synchronize(); return old_val;  }
+//! Same as atomic_add32, but with relaxed semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32_relaxed(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELAXED)
+   return __atomic_fetch_add(mem, val, __ATOMIC_RELAXED);
+   #else
+   return atomic_add32(mem, val);
+   #endif
+}
+
+//! Same as atomic_add32, but with release semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_add32_release(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELEASE)
+   return __atomic_fetch_add(mem, val, __ATOMIC_RELEASE);
+   #else
+   return atomic_add32(mem, val);
+   #endif
+}
+
+//! Same as atomic_sub32, but with relaxed semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32_relaxed(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELAXED)
+   return __atomic_fetch_sub(mem, val, __ATOMIC_RELAXED);
+   #else
+   return atomic_sub32(mem, val);
+   #endif
+}
+
+//! Same as atomic_sub32, but with release semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_sub32_release(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELEASE)
+   return __atomic_fetch_sub(mem, val, __ATOMIC_RELEASE);
+   #else
+   return atomic_sub32(mem, val);
+   #endif
+}
 
 //! Compare an boost::uint32_t's value with "cmp".
 //! If they are the same swap the value with "with"
@@ -576,69 +513,157 @@ inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
 //! "with" what to swap it with
 //! "cmp": the value to compare it to
 //! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32
    (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
 {  return __sync_val_compare_and_swap(const_cast<boost::uint32_t *>(mem), cmp, with);   }
 
-//! Atomically set an boost::uint32_t in memory
-//! "mem": pointer to the object
-//! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  __sync_synchronize(); *mem = val;  }
+//! Same as atomic_cas32, but with acquire semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_acquire
+   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
+{
+   #if defined(__ATOMIC_ACQUIRE)
+   //On failure "cmp" receives the current value and on success it is left
+   //untouched, already holding the old value, so it is the old value in both
+   //cases, just like the value returned by atomic_cas32.
+   //A failed compare and swap performs no store, so nothing has to be ordered
+   //in that case and the cheapest failure order is used
+   //The "false" argument requests a strong compare and swap, which this
+   //interface requires: see the note in the declaration of atomic_cas32
+   __atomic_compare_exchange_n(mem, &cmp, with, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+   return cmp;
+   #else
+   return __sync_val_compare_and_swap(const_cast<boost::uint32_t *>(mem), cmp, with);
+   #endif
+}
 
-}  //namespace ipcdetail{
-}  //namespace interprocess{
-}  //namespace boost{
-#elif defined(__VXWORKS__)
+//! Atomically swap "with" into memory with acquire semantics
+//! "mem": pointer to the value
+//! "with": what to swap in
+//! Returns the old value of *mem
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_xchg32_acquire
+   (volatile boost::uint32_t *mem, boost::uint32_t with)
+{
+   #if defined(__ATOMIC_ACQUIRE)
+   return __atomic_exchange_n(mem, with, __ATOMIC_ACQUIRE);
+   #else
+   //Not __sync_lock_test_and_set: it is documented as a lock-acquire barrier,
+   //but on targets with reduced support the only value it is guaranteed to be
+   //able to store is 1, which would silently break any other exchange. A
+   //compare and swap retried until it wins is a real exchange everywhere, and
+   //this path only serves GCC 4.1 to 4.6
+   boost::uint32_t old = *mem;
+   for(;;){
+      const boost::uint32_t prev =
+         __sync_val_compare_and_swap(const_cast<boost::uint32_t *>(mem), old, with);
+      if(prev == old){
+         return prev;
+      }
+      old = prev;
+   }
+   #endif
+}
 
-#include <vxAtomicLib.h>
-// VxWorks atomic32_t is not volatile, for some unknown reason
-#define vx_atomic_cast(_i)   (reinterpret_cast< ::atomic32_t *>( const_cast<boost::uint32_t *>(_i)))
+//! Same as atomic_cas32, but with release semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_release
+   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
+{
+   #if defined(__ATOMIC_RELEASE)
+   //A failed compare and swap performs no store, so its memory order can't be
+   //release: relaxed is the strongest order allowed for the failure case
+   //The "false" argument requests a strong compare and swap, which this
+   //interface requires: see the note in the declaration of atomic_cas32
+   __atomic_compare_exchange_n(mem, &cmp, with, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+   return cmp;
+   #else
+   return __sync_val_compare_and_swap(const_cast<boost::uint32_t *>(mem), cmp, with);
+   #endif
+}
 
-namespace boost {
-namespace interprocess {
-namespace ipcdetail{
-
-//! Atomically add 'val' to an boost::uint32_t
-//! "mem": pointer to the object
-//! "val": amount to add
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_add32
-   (volatile boost::uint32_t *mem, boost::uint32_t val)
-{  return ::vxAtomic32Add( vx_atomic_cast(mem), val);   }
-
-//! Atomically increment an apr_uint32_t by 1
-//! "mem": pointer to the object
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_inc32(volatile boost::uint32_t *mem)
-{  return ::vxAtomic32Inc( vx_atomic_cast(mem) );  }
-
-//! Atomically decrement an boost::uint32_t by 1
-//! "mem": pointer to the atomic value
-//! Returns the old value pointed to by mem
-inline boost::uint32_t atomic_dec32(volatile boost::uint32_t *mem)
-{  return ::vxAtomic32Dec( vx_atomic_cast(mem) );   }
+//! Same as atomic_cas32, but with acquire-release semantics on success and
+//! acquire semantics on failure
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_cas32_acq_rel
+   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
+{
+   #if defined(__ATOMIC_ACQ_REL)
+   //Acquire is the strongest order allowed for the failure case, as a failed
+   //compare and swap performs no store.
+   //The "false" argument requests a strong compare and swap, which this
+   //interface requires: see the note in the declaration of atomic_cas32
+   __atomic_compare_exchange_n(mem, &cmp, with, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+   return cmp;
+   #else
+   return __sync_val_compare_and_swap(const_cast<boost::uint32_t *>(mem), cmp, with);
+   #endif
+}
 
 //! Atomically read an boost::uint32_t from memory
-inline boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
-{  return ::vxAtomic32Get( vx_atomic_cast(mem) );  }
+//! Note: this must NOT be a read-modify-write operation, as atomic_read32
+//! is also used on read-only mapped regions
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32(volatile boost::uint32_t *mem)
+{
+   #if defined(__ATOMIC_SEQ_CST)
+   //GCC 4.7 and later: a real atomic load, the compiler emits the optimal
+   //sequentially consistent load for the target
+   return __atomic_load_n(mem, __ATOMIC_SEQ_CST);
+   #else
+   const boost::uint32_t old_val = *mem; __sync_synchronize(); return old_val;
+   #endif
+}
 
-//! Compare an boost::uint32_t's value with "cmp".
-//! If they are the same swap the value with "with"
-//! "mem": pointer to the value
-//! "with" what to swap it with
-//! "cmp": the value to compare it to
-//! Returns the old value of *mem
-inline boost::uint32_t atomic_cas32
-   (volatile boost::uint32_t *mem, boost::uint32_t with, boost::uint32_t cmp)
-{  return ::vxAtomic32Cas( vx_atomic_cast(mem), cmp, with);  }
+//! Atomically read an boost::uint32_t from memory with acquire semantics
+//! Note: this must NOT be a read-modify-write operation, as it is also
+//! used on read-only mapped regions
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32_acquire(volatile boost::uint32_t *mem)
+{
+   #if defined(__ATOMIC_ACQUIRE)
+   return __atomic_load_n(mem, __ATOMIC_ACQUIRE);
+   #else
+   const boost::uint32_t old_val = *mem; __sync_synchronize(); return old_val;
+   #endif
+}
+
+//! Same as atomic_read32, but with relaxed semantics
+BOOST_INTERPROCESS_FORCEINLINE boost::uint32_t atomic_read32_relaxed(volatile boost::uint32_t *mem)
+{
+   #if defined(__ATOMIC_RELAXED)
+   //GCC 4.7 and later, Clang: the same plain load instruction a volatile
+   //read would give, but one that participates in the memory model, so
+   //ThreadSanitizer does not flag it as racing other threads' writes
+   return __atomic_load_n(mem, __ATOMIC_RELAXED);
+   #else
+   //GCC 4.1 to 4.6: no __atomic builtins and no ThreadSanitizer either. An
+   //aligned volatile load is a single load instruction on every supported
+   //target, and a relaxed load needs no barrier around it
+   return *mem;
+   #endif
+}
 
 //! Atomically set an boost::uint32_t in memory
 //! "mem": pointer to the object
 //! "param": val value that the object will assume
-inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
-{  ::vxAtomic32Set( vx_atomic_cast(mem), val);  }
+BOOST_INTERPROCESS_FORCEINLINE void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_SEQ_CST)
+   __atomic_store_n(mem, val, __ATOMIC_SEQ_CST);
+   #else
+   //The trailing fence is what gives StoreLoad ordering, needed to make
+   //this store sequentially consistent
+   __sync_synchronize(); *mem = val; __sync_synchronize();
+   #endif
+}
 
+//! Atomically set an boost::uint32_t in memory with release semantics
+//! "mem": pointer to the object
+//! "param": val value that the object will assume
+BOOST_INTERPROCESS_FORCEINLINE void atomic_write32_release(volatile boost::uint32_t *mem, boost::uint32_t val)
+{
+   #if defined(__ATOMIC_RELEASE)
+   __atomic_store_n(mem, val, __ATOMIC_RELEASE);
+   #else
+   //No trailing fence: a release store does not need StoreLoad ordering
+   __sync_synchronize(); *mem = val;
+   #endif
+}
 
 }  //namespace ipcdetail{
 }  //namespace interprocess{
@@ -649,25 +674,6 @@ inline void atomic_write32(volatile boost::uint32_t *mem, boost::uint32_t val)
 #error No atomic operations implemented for this platform, sorry!
 
 #endif
-
-namespace boost{
-namespace interprocess{
-namespace ipcdetail{
-
-inline bool atomic_add_unless32
-   (volatile boost::uint32_t *mem, boost::uint32_t value, boost::uint32_t unless_this)
-{
-   boost::uint32_t old, c(atomic_read32(mem));
-   while(c != unless_this && (old = atomic_cas32(mem, c + value, c)) != c){
-      c = old;
-   }
-   return c != unless_this;
-}
-
-}  //namespace ipcdetail
-}  //namespace interprocess
-}  //namespace boost
-
 
 #include <boost/interprocess/detail/config_end.hpp>
 

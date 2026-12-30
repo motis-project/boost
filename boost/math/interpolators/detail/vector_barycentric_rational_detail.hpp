@@ -8,14 +8,17 @@
 #ifndef BOOST_MATH_INTERPOLATORS_VECTOR_BARYCENTRIC_RATIONAL_DETAIL_HPP
 #define BOOST_MATH_INTERPOLATORS_VECTOR_BARYCENTRIC_RATIONAL_DETAIL_HPP
 
+#ifndef BOOST_MATH_BUILD_MODULE
+#include <cstdint>
 #include <cmath>
 #include <vector>
 #include <utility> // for std::move
 #include <limits>
 #include <algorithm>
+#endif
 #include <boost/math/tools/assert.hpp>
 
-namespace boost{ namespace math{ namespace interpolators{ namespace detail{
+BOOST_MATH_NAMESPACE_BEGIN namespace interpolators{ namespace detail{
 
 template <class TimeContainer, class SpaceContainer>
 class vector_barycentric_rational_imp
@@ -62,24 +65,23 @@ vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::vector_barycentr
 template<class TimeContainer, class SpaceContainer>
 void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::calculate_weights(size_t approximation_order)
 {
-    using Real = typename TimeContainer::value_type;
     using std::abs;
-    int64_t n = t_.size();
+    std::int64_t n = t_.size();
     w_.resize(n, Real(0));
-    for(int64_t k = 0; k < n; ++k)
+    for(std::int64_t k = 0; k < n; ++k)
     {
-        int64_t i_min = (std::max)(k - static_cast<int64_t>(approximation_order), static_cast<int64_t>(0));
-        int64_t i_max = k;
+        std::int64_t i_min = (std::max)(k - static_cast<std::int64_t>(approximation_order), static_cast<std::int64_t>(0));
+        std::int64_t i_max = k;
         if (k >= n - (std::ptrdiff_t)approximation_order)
         {
             i_max = n - approximation_order - 1;
         }
 
-        for(int64_t i = i_min; i <= i_max; ++i)
+        for(std::int64_t i = i_min; i <= i_max; ++i)
         {
             Real inv_product = 1;
-            int64_t j_max = (std::min)(static_cast<int64_t>(i + approximation_order), static_cast<int64_t>(n - 1));
-            for(int64_t j = i; j <= j_max; ++j)
+            std::int64_t j_max = (std::min)(static_cast<std::int64_t>(i + approximation_order), static_cast<std::int64_t>(n - 1));
+            for(std::int64_t j = i; j <= j_max; ++j)
             {
                 if (j == k)
                 {
@@ -104,7 +106,6 @@ void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::calculate_w
 template<class TimeContainer, class SpaceContainer>
 void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::operator()(typename SpaceContainer::value_type& p, typename TimeContainer::value_type t) const
 {
-    using Real = typename TimeContainer::value_type;
     for (auto & x : p)
     {
         x = Real(0);
@@ -135,8 +136,6 @@ void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::operator()(
 template<class TimeContainer, class SpaceContainer>
 void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::eval_with_prime(typename SpaceContainer::value_type& x, typename SpaceContainer::value_type& dxdt, typename TimeContainer::value_type t) const
 {
-    using Point = typename SpaceContainer::value_type;
-    using Real = typename TimeContainer::value_type;
     this->operator()(x, t);
     Point numerator;
     for (decltype(x.size()) i = 0; i < x.size(); ++i)
@@ -149,9 +148,9 @@ void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::eval_with_p
         if (t == t_[i])
         {
             Point sum;
-            for (decltype(x.size()) i = 0; i < x.size(); ++i)
+            for (decltype(x.size()) m = 0; m < x.size(); ++m)
             {
-                sum[i] = 0;
+                sum[m] = 0;
             }
 
             for (decltype(t_.size()) j = 0; j < t_.size(); ++j)
@@ -191,5 +190,5 @@ void vector_barycentric_rational_imp<TimeContainer, SpaceContainer>::eval_with_p
     return;
 }
 
-}}}}
+}} BOOST_MATH_NAMESPACE_END
 #endif

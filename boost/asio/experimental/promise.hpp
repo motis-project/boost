@@ -33,6 +33,7 @@
 
 namespace boost {
 namespace asio {
+BOOST_ASIO_INLINE_NAMESPACE_BEGIN
 namespace experimental {
 
 template <typename T>
@@ -73,7 +74,7 @@ struct promise_value_type<>
  * @tparam Allocator The allocator used for the promise. Can be set through
  * use_allocator.
  *
- * A promise can be used to initiate an asynchronous option that can be
+ * A promise can be used to initiate an asynchronous operation that can be
  * completed later. If the promise gets destroyed before completion, the
  * operation gets a cancel signal and the result is ignored.
  *
@@ -91,6 +92,8 @@ struct promise_value_type<>
  *   co_await p;
  * }
  * @endcode
+ *
+ * @sa @ref overview_promises "Promises"
  */
 template<typename Signature = void(),
     typename Executor = boost::asio::any_io_executor,
@@ -137,7 +140,7 @@ struct promise<void(Ts...), Executor,  Allocator>
 
   /// Destruct the promise and cancel the operation.
   /**
-   * It is safe to destruct a promise of a promise that didn't complete.
+   * It is safe to destroy a promise that has not completed.
    */
   ~promise() { cancel(); }
 
@@ -161,6 +164,13 @@ private:
   {
     std::shared_ptr<detail::promise_impl<
       void(Ts...), Executor, Allocator>> self_;
+
+    typedef Executor executor_type;
+
+    executor_type get_executor() const noexcept
+    {
+      return self_->get_executor();
+    }
 
     template <typename WaitHandler>
     void operator()(WaitHandler&& handler) const
@@ -218,6 +228,7 @@ private:
 
 } // namespace experimental
 
+BOOST_ASIO_INLINE_NAMESPACE_END
 } // namespace asio
 } // namespace boost
 

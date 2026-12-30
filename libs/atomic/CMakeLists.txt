@@ -5,7 +5,7 @@
 # Distributed under the Boost Software License, Version 1.0.
 # See accompanying file LICENSE_1_0.txt or copy at https://www.boost.org/LICENSE_1_0.txt
 
-cmake_minimum_required(VERSION 3.5...3.16)
+cmake_minimum_required(VERSION 3.8...3.16)
 project(boost_atomic VERSION "${BOOST_SUPERPROJECT_VERSION}" LANGUAGES CXX)
 
 include(CheckCXXSourceCompiles)
@@ -84,15 +84,14 @@ target_include_directories(boost_atomic PUBLIC include)
 target_include_directories(boost_atomic PRIVATE src)
 
 target_link_libraries(boost_atomic
-#    PUBLIC
-#        Boost::assert
-#        Boost::config
-#        Boost::type_traits
-     PRIVATE
-#        Boost::align
-#        Boost::predef
-#        Boost::preprocessor
-        boost
+    PUBLIC
+        Boost::assert
+        Boost::config
+        Boost::predef
+        Boost::type_traits
+    PRIVATE
+        Boost::align
+        Boost::preprocessor
 
         Threads::Threads
 )
@@ -100,7 +99,7 @@ target_link_libraries(boost_atomic
 if (WIN32)
     target_link_libraries(boost_atomic
         PUBLIC
-            #Boost::winapi
+            Boost::winapi
 
             synchronization
     )

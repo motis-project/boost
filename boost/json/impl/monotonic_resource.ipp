@@ -13,10 +13,11 @@
 
 #include <boost/json/monotonic_resource.hpp>
 #include <boost/json/detail/except.hpp>
-#include <boost/align/align.hpp>
 #include <boost/core/max_align.hpp>
+#include <boost/throw_exception.hpp>
 
 #include <memory>
+#include <new>
 
 namespace boost {
 namespace json {
@@ -100,11 +101,16 @@ void
 monotonic_resource::
 release() noexcept
 {
+    // start over with the size of the last block, so that
+    // reuse settles on one block that is large enough
+    if(head_ != &buffer_)
+        next_size_ = head_->size;
+
     auto p = head_;
     while(p != &buffer_)
     {
         auto next = p->next;
-        upstream_->deallocate(p, p->size);
+        upstream_->deallocate(p, sizeof(block) + p->size);
         p = next;
     }
     buffer_.p = reinterpret_cast<
@@ -120,8 +126,7 @@ do_allocate(
     std::size_t n,
     std::size_t align)
 {
-    auto p = alignment::align(
-        align, n, head_->p, head_->avail);
+    auto p = std::align(align, n, head_->p, head_->avail);
     if(p)
     {
         head_->p = reinterpret_cast<
@@ -130,8 +135,15 @@ do_allocate(
         return p;
     }
 
-    if(next_size_ < n)
-        next_size_ = round_pow2(n);
+    // a new block is only aligned to alignof(block), so an
+    // over-aligned request may need up to align - alignof(block)
+    // bytes of padding in addition to n
+    std::size_t const pad = align > alignof(block)
+        ? align - alignof(block) : 0;
+    if(n > max_size() - pad)
+        throw_exception( std::bad_alloc(), BOOST_CURRENT_LOCATION );
+    if(next_size_ < n + pad)
+        next_size_ = round_pow2(n + pad);
     auto b = ::new(upstream_->allocate(
         sizeof(block) + next_size_)) block;
     b->p = b + 1;
@@ -141,8 +153,7 @@ do_allocate(
     head_ = b;
     next_size_ = next_pow2(next_size_);
 
-    p = alignment::align(
-        align, n, head_->p, head_->avail);
+    p = std::align(align, n, head_->p, head_->avail);
     BOOST_ASSERT(p);
     head_->p = reinterpret_cast<
         unsigned char*>(p) + n;
