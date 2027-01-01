@@ -16,3 +16,5 @@ for dir in libs/*/; do
         rm -r "${dir}"
     fi
 done
+
+find boost libs -type f -exec touch {} +
