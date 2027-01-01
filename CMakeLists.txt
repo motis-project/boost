@@ -31,39 +31,24 @@ add_library(Boost::core ALIAS boost)
 add_library(Boost::intrusive ALIAS boost)
 add_library(Boost::predef ALIAS boost)
 add_library(Boost::smart_ptr ALIAS boost)
-add_library(Boost::algorithm ALIAS boost)
-add_library(Boost::format ALIAS boost)
 add_library(Boost::mp11 ALIAS boost)
 add_library(Boost::pool ALIAS boost)
 
-# these libraries don't compile with this generic config
-set(disabled-libs
-    context
-    fiber
-    graph_parallel
-    locale
-    log
-    math
-    metaparse
-    mpi
-    mpl
-    python
-    spirit
-    stacktrace
+set(libs
+    charconv
+    iostreams
+    json
+    program_options
+    regex
+    thread
+    url
 )
 
 set(manual-libs
     context
     fiber
-    atomic
-    filesystem
     stacktrace
 )
-
-file(GLOB libs RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/libs ${CMAKE_CURRENT_SOURCE_DIR}/libs/*)
-list(REMOVE_ITEM libs ".DS_Store")
-list(REMOVE_ITEM libs ${disabled-libs})
-list(REMOVE_ITEM libs ${manual-libs})
 
 foreach(lib ${libs})
     file(GLOB_RECURSE boost-${lib}-files ${CMAKE_CURRENT_SOURCE_DIR}/libs/${lib}/src/**.cpp)
@@ -84,8 +69,6 @@ foreach(lib ${libs})
         ${CMAKE_CURRENT_SOURCE_DIR}/libs/${lib}/*/bzip2.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/libs/${lib}/*/lzma.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/libs/${lib}/*/zstd.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/${lib}/src/gregorian/greg_weekday.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/${lib}/src/gregorian/date_generators.cpp
     )
     list(LENGTH unwanted unwanted-length)
     if (unwanted-length)
@@ -115,6 +98,4 @@ target_compile_features(boost-json PUBLIC cxx_constexpr)
 
 if (MSVC)
   target_compile_definitions(boost INTERFACE BOOST_ASIO_HAS_ALIGNOF=1)
-  target_compile_definitions(boost-cobalt PUBLIC _WIN32_WINNT=0x0601)
-  target_compile_features(boost-cobalt PUBLIC cxx_std_23)
 endif()
